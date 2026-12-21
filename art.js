@@ -4578,6 +4578,7 @@ function makeRider(opts) {
         else { skiA.rotation.set(-0.7 * grab, 0.12 * grab, 0); skiB.rotation.set(-0.7 * grab, -0.12 * grab, 0); skiA.position.z += 0.25 * grab; skiB.position.z += 0.25 * grab; }  // tail: tips way up
       }
       if (flail > 0) { skiA.rotation.x += Math.sin(t * 9) * 0.5 * flail; skiA.rotation.y += 0.35 * flail; skiB.rotation.x += Math.cos(t * 8) * 0.5 * flail; skiB.rotation.y -= 0.35 * flail; skiA.position.y += 0.15 * flail; skiB.position.y += 0.1 * flail; }
+      if (p.split > 0) { const sp = clamp01(p.split); skiA.position.x += 0.3 * sp; skiB.position.x -= 0.3 * sp; skiA.rotation.y += 0.45 * sp; skiB.rotation.y -= 0.45 * sp; } // v10 spread eagle
       if (wipe > 0) { skiA.rotation.y += 0.6 * wipe; skiB.rotation.y -= 0.4 * wipe; }
       skiA.updateMatrix(); skiB.updateMatrix();
       const pitch = 0.2 + crouch * 0.32 + tuck * 0.95 + grab * (gs === 3 ? 0.15 : 0.55) + flail * -0.1 - wipe * 0.35;
@@ -4643,6 +4644,13 @@ function makeRider(opts) {
       if (lean !== 0) { const s = Math.abs(lean); if (lean > 0) { hB.z -= 0.08 * s; hB.y -= 0.04 * s; } else { hA.z -= 0.08 * s; hA.y -= 0.04 * s; } }
       if (nh > 0) { tmp.set(shA.x + 0.38, shA.y + 0.5, shA.z + 0.1); tmp2.set(shB.x - 0.38, shB.y + 0.5, shB.z + 0.1); lerpV(hA, hA, tmp, nh); lerpV(hB, hB, tmp2, nh); }
       if (kick > 0) { tmp2.set(shB.x - 0.3, shB.y + 0.5, shB.z); lerpV(hB, hB, tmp2, kick); }
+    }
+    if (p.armK > 0.01) { // v10 two-finger trick arms: 0 wide T, 1 overhead (superman), 2 windmill (one up, one down), 3 hugged in
+      const ak = clamp01(p.armK), as = (p.arm | 0) & 3, bd = kind === 'board';
+      const O = [[0.6, 0.1, 0.6, 0.1], [0.22, 0.62, 0.22, 0.62], [0.3, 0.58, 0.3, -0.5], [-0.06, -0.3, -0.06, -0.3]][as], fw = as === 3 ? 0.26 : 0.04;
+      if (bd) { tmp.set(shA.x + fw, shA.y + O[1], shA.z - O[0]); tmp2.set(shB.x + fw, shB.y + O[3], shB.z + O[2]); }
+      else { tmp.set(shA.x + O[0], shA.y + O[1], shA.z + fw); tmp2.set(shB.x - O[2], shB.y + O[3], shB.z + fw); }
+      const gk = ak * (1 - grab); lerpV(hA, hA, tmp, gk); lerpV(hB, hB, tmp2, gk);
     }
     if (flail > 0) {
       const w = t * 13, side = kind === 'board';

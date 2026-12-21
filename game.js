@@ -647,8 +647,9 @@ const Tilt = (() => {
 
 // ---------------------------------------------------------------- INPUT (one thumb + keyboard)
 const IN = { down: false, pid: null, sx: 0, sy: 0, x: 0, y: 0, ax0: 0, ay0: 0, stillX: 0, stillY: 0, stillT: 0, downT: 0, press: false, release: false, boost: false, boostHeld: false,
-  flick: 0, fx: 0, ft: 0, kb: Object.create(null), kSteer: 0, override: null };
-const ctl = { hold: false, steer: 0, ax: 0, ay: 0, still: false, press: false, release: false, boost: false, boostHeld: false, flick: 0, holdTime: 0, grabKey: false };
+  flick: 0, fx: 0, ft: 0, kb: Object.create(null), kSteer: 0, override: null,
+  f2: null, duo: null, duoOn: false, kDuo: '' }; // v10: second finger + the two-finger gesture it makes
+const ctl = { hold: false, steer: 0, ax: 0, ay: 0, still: false, press: false, release: false, boost: false, boostHeld: false, flick: 0, holdTime: 0, grabKey: false, duo: null };
 function reAnchor() { IN.sx = IN.x; IN.sy = IN.y; IN.stillX = IN.x; IN.stillY = IN.y; }
 function readInput(dt) {
   const o = IN.override;
@@ -656,11 +657,11 @@ function readInput(dt) {
   if (o) {
     const ts = Tilt.update(dt);
     ctl.hold = !!o.hold; ctl.steer = o.steer == null && Tilt.active ? ts : clamp(+o.steer || 0, -1, 1); ctl.ax = o.ax != null ? clamp(+o.ax, -1, 1) : ctl.steer; ctl.ay = clamp(+o.ay || 0, -1, 1);
-    ctl.still = o.still != null ? !!o.still : (ctl.ax === 0 && ctl.ay === 0); ctl.boost = !!o.boost; o.boost = false; ctl.boostHeld = !!o.boostHeld; ctl.flick = o.flick | 0; o.flick = 0; ctl.grabKey = !!o.grab;
+    ctl.still = o.still != null ? !!o.still : (ctl.ax === 0 && ctl.ay === 0); ctl.boost = !!o.boost; o.boost = false; ctl.boostHeld = !!o.boostHeld; ctl.flick = o.flick | 0; o.flick = 0; ctl.grabKey = !!o.grab; ctl.duo = o.duo || null; o.duo = null;
   } else {
     const range = Math.max(50, Math.min(window.innerWidth * 0.2, 95));
     let dragX = 0, ay = 0;
-    if (IN.down) {
+    if (IN.down && !IN.duoOn) {
       let dx = IN.x - IN.sx, dy = IN.y - IN.sy;
       if (dx > range) { IN.sx = IN.x - range; dx = range; } else if (dx < -range) { IN.sx = IN.x + range; dx = -range; }
       if (dy > range) { IN.sy = IN.y - range; dy = range; } else if (dy < -range) { IN.sy = IN.y + range; dy = -range; }
@@ -676,11 +677,16 @@ function readInput(dt) {
     const kTarget = (kr ? 1 : 0) - (kl ? 1 : 0);
     IN.kSteer = damp(IN.kSteer, kTarget, kTarget ? 7 : 14, dt);
     if (Math.abs(IN.kSteer) > 0.01) steer = IN.kSteer;
+    // keyboard two-finger tricks: WASD is the left finger, the arrows are the right one
+    const kL = k.KeyW ? 'U' : k.KeyS ? 'D' : k.KeyA ? 'L' : k.KeyD ? 'R' : '', kR = k.ArrowUp ? 'U' : k.ArrowDown ? 'D' : k.ArrowLeft ? 'L' : k.ArrowRight ? 'R' : '';
+    const kd = kL && kR ? kL + kR : ''; if (kd && kd !== IN.kDuo) IN.duo = kd; IN.kDuo = kd;
     const kUp = k.ArrowUp || k.KeyW, kDn = k.ArrowDown || k.KeyS;
     if (kUp || kDn) ay = (kDn ? 1 : 0) - (kUp ? 1 : 0);
+    ctl.duo = IN.duo; IN.duo = null;
     ctl.hold = IN.down || !!k.Space;
     ctl.steer = steer; ctl.ax = Tilt.active ? (Math.abs(IN.kSteer) > 0.01 ? IN.kSteer : dragX) : steer; ctl.ay = ay;
-    ctl.still = IN.down ? (IN.stillT > 0.14 && Math.abs(ctl.ax) < 0.3 && Math.abs(ay) < 0.3) : (!!k.Space && !kl && !kr && !kUp && !kDn);
+    if (kd) { ctl.ax = 0; ctl.ay = 0; }
+    ctl.still = IN.duoOn || kd ? false : IN.down ? (IN.stillT > 0.14 && Math.abs(ctl.ax) < 0.3 && Math.abs(ay) < 0.3) : (!!k.Space && !kl && !kr && !kUp && !kDn);
     ctl.grabKey = !!(k.KeyG);
     ctl.boost = IN.boost; IN.boost = false; ctl.boostHeld = IN.boostHeld || !!k.ShiftLeft || !!k.ShiftRight || !!k.KeyB;
     ctl.flick = IN.flick; IN.flick = 0;
@@ -688,24 +694,51 @@ function readInput(dt) {
   ctl.press = ctl.hold && !prevHold; ctl.release = !ctl.hold && prevHold;
   if (ctl.hold) ctl.holdTime += dt; else if (!ctl.release) ctl.holdTime = 0;
 }
+// v10 two-finger tricks: each finger's swipe is read as up / down / left / right; when both have moved, the pair fires.
+// The finger that started further left is the left hand, so left-up + right-down is not the same trick as the reverse.
+const dirOf = (dx, dy) => Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : (dy > 0 ? 'D' : 'U');
+function duoArm(f) { f.ax = f.x; f.ay = f.y; f.dir = ''; }
+function duoMove(f, x, y) {
+  f.x = x; f.y = y; const d = IN.f2; if (!d || f.dir) return;
+  const dx = x - f.ax, dy = y - f.ay;
+  if (Math.hypot(dx, dy) < clamp(window.innerWidth * 0.07, 22, 40)) return;
+  f.dir = dirOf(dx, dy);
+  const a = d.a, b = d.b; if (!a.dir || !b.dir) return;
+  IN.duo = a.x0 <= b.x0 ? a.dir + b.dir : b.dir + a.dir;
+  duoArm(a); duoArm(b); // still down: swipe again for the next trick
+}
+function duoEnd() { IN.f2 = null; IN.duoOn = false; IN.flick = 0; IN.stillT = 0; reAnchor(); }
 function bindInput(el) {
   el.addEventListener('pointerdown', e => {
     Sound.start();
-    if (IN.pid !== null) return;
+    e.preventDefault();
+    if (IN.pid !== null) {
+      if (IN.f2 || e.pointerId === IN.pid) return;
+      try { el.setPointerCapture(e.pointerId); } catch (er) { }
+      const mk = (id, x, y) => ({ id, x, y, x0: x, ax: x, ay: y, dir: '' });
+      IN.f2 = { a: mk(IN.pid, IN.x, IN.y), b: mk(e.pointerId, e.clientX, e.clientY) }; IN.duoOn = true;
+      return;
+    }
     IN.pid = e.pointerId; try { el.setPointerCapture(e.pointerId); } catch (er) { }
     IN.down = true; IN.x = e.clientX; IN.y = e.clientY; reAnchor(); IN.stillT = 0; IN.fx = e.clientX; IN.ft = performance.now();
-    e.preventDefault();
   });
   el.addEventListener('pointermove', e => {
+    if (IN.f2) { const f = e.pointerId === IN.f2.a.id ? IN.f2.a : e.pointerId === IN.f2.b.id ? IN.f2.b : null; if (f) duoMove(f, e.clientX, e.clientY); }
     if (e.pointerId !== IN.pid) return;
     IN.x = e.clientX; IN.y = e.clientY;
     if (Math.hypot(IN.x - IN.stillX, IN.y - IN.stillY) > 7) { IN.stillX = IN.x; IN.stillY = IN.y; IN.stillT = 0; }
     const now = performance.now();
-    if (now - IN.ft > 90) { IN.fx = IN.x; IN.ft = now; }
+    if (now - IN.ft > 90 || IN.duoOn) { IN.fx = IN.x; IN.ft = now; }
     else if (Math.abs(IN.x - IN.fx) > Math.max(45, window.innerWidth * 0.12)) { IN.flick = Math.sign(IN.x - IN.fx); IN.fx = IN.x; IN.ft = now; }
     e.preventDefault();
   });
-  const up = e => { if (e.pointerId !== IN.pid) return; IN.pid = null; IN.down = false; e.preventDefault(); };
+  const up = e => {
+    if (IN.f2 && (e.pointerId === IN.f2.a.id || e.pointerId === IN.f2.b.id)) { // one finger left: it carries on as the steering finger
+      const o = e.pointerId === IN.f2.a.id ? IN.f2.b : IN.f2.a;
+      IN.pid = o.id; IN.x = o.x; IN.y = o.y; duoEnd(); e.preventDefault(); return;
+    }
+    if (e.pointerId !== IN.pid) return; IN.pid = null; IN.down = false; e.preventDefault();
+  };
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
 }
 window.addEventListener('keydown', e => {
@@ -721,12 +754,13 @@ window.addEventListener('keydown', e => {
   }
 });
 window.addEventListener('keyup', e => { IN.kb[e.code] = false; });
-window.addEventListener('blur', () => { IN.kb = Object.create(null); IN.down = false; IN.pid = null; });
+window.addEventListener('blur', () => { IN.kb = Object.create(null); IN.down = false; IN.pid = null; duoEnd(); });
 
 // ---------------------------------------------------------------- PLAYER PHYSICS
 // v6: grounded, readable air. In the air it is plain gravity: no float, no hang extension, no aimed sends.
-// You only leave the snow off real lips (rising off a kicker / pipe wall), cliffs and drops. Rolling over crests at speed
-// keeps you glued to the slope. Normal kickers give ~1-2 s of air, the mega kickers ~2.5-3 s and ~10-15 m over the landing.
+// v10: the snow no longer holds you down. Crest a bump faster than gravity can bend your path and you fly off it, hard
+// landings bounce, and crouching soaks bumps up. Jumping (hold, then let go) is a separate, bigger, deliberate move.
+// Normal kickers give ~1-2 s of air, the mega kickers ~2.5-3 s and ~10-15 m over the landing.
 // ================================================================================================================
 // v9 HANDLING — tuned to play like SSX On Tour on a phone. Every feel number lives here.
 //   On Tour's feel, as reviews and guides describe it: fast and floaty-free, strong speed sensation; hold the jump button
@@ -747,7 +781,17 @@ const TUNE = {
   tuckGrav: 1.3,        // tucking makes the slope pull harder (dive into dips)
   // -- jump charge (hold = crouch, release = pop)
   chargeT: 0.5,         // s of crouch for a full charge
-  popBase: 3.6, popCharge: 3.6,  // pop speed (m/s) = base + charge * this (x ride pop x rider air stat)
+  // v10: jumping is a deliberate move (bumps throw you on their own now), so it hits harder and needs a real crouch first
+  popBase: 4.4, popCharge: 4.4,  // pop speed (m/s) = base + charge * this (x ride pop x rider air stat)
+  chargeMin: 0.2,       // letting go below this much charge does nothing (no accidental jumps)
+  chargeCarve: 0.45,    // touch steering: dragging further than this is carving, not crouching, so the charge drains
+  // -- v10 contact with the snow: you are only held down by gravity plus a little leg. Anything sharper throws you.
+  glue: 1.5,            // m/s^2 of leg absorption when riding relaxed
+  glueTuck: 15,         // ...when crouched and straight: soak bumps up on purpose
+  glueWall: 70,         // ...on wall rides, in tunnels and on the run-in to a mega kicker
+  spring: 0.3, springMax: 2.6, // share of the load squeezed into your legs on the way up that kicks back off the top (m/s cap)
+  bounce: 0.3, bounceMin: 3.5, bounceMax: 3.2, // hard landings rebound (share of the impact over the minimum, m/s cap)
+  hopSteer: 0.9,        // rad/s of steering while skipping over bumps (big airs keep 0.3)
   lipPop: 1.8,          // a well-timed pop on a kicker lip adds up to this much climb (scaled by charge)
   lipWindow: 0.14,      // s around the lip that counts as a PERFECT POP
   // -- air
@@ -774,7 +818,6 @@ const LIP_VY = 2.0;   // leaving the ground while rising faster than this = a re
 const KICK_VY = 8.6;  // normal kickers: take-off vertical speed cap
 const PIPE_VY = 12;   // near-vertical walls (pipe, quarterpipe): you come back down where you left
 const MEGA_VY = 13;   // mega kickers
-const STICK = 55;     // extra glue (m/s^2) when rolling over convex terrain
 //            snow  powder ice   dirt  road  wood  groomed
 const SPRAY = ['snow', 'snow', 'snow', 'dirt', 'dirt', 'dirt', 'snow'];
 const SURF_NAME = ['Snow', 'Powder', 'Ice', 'Dirt', 'Road', 'Boards', 'Groomed'];
@@ -807,6 +850,8 @@ const P = {
   // v8 course features: wall ride state, grind style/chain bookkeeping, take-off info for hip/spine transfers
   // v9 SSX handling: hard carve / tuck flags, pre-wind, committed spin goals, monster trick, hype (magenta meter)
   hard: false, tuck: false, prewind: 0, spinGoal: null, flipGoal: null, spinKeep: 0, flipKeep: 0, monster: null, monsterDone: null, hypeT: 0, nearT: 0,
+  // v10: jump charge, natural hops (thrown by a bump / bounce, not a jump), leg load, two-finger tricks
+  charge: 0, hop: false, load: 0, bounceN: 0, groundT: 0, roll: 0, duo: null, duoLog: [], duoBuf: '', duoBufT: 0, carveIn: false, duoHalves: 0, duoFlips: 0,
   wall: null, wallCD: 0, gStyle: 0, gYaw: 0, gSwapT: 0, grindLen: 0, grindSegs: 1, grindBend: 0, grindKind: 'rail', grindRainbow: false, grindUp: false, takeDir: null, takeLip: null, takeLipSlope: 0, twT: 0,
 };
 function clearSwitch() { P.sw = false; P.swOff = 0; P.swT = 0; P.swTake = false; }
@@ -828,6 +873,7 @@ function placePlayer(x, z, heading, speed) {
   P.vel.copy(_f).multiplyScalar(speed || 0);
   P.grounded = true; P.state = 'ride'; P.grind = null; P.wall = null; P.twT = 0; P.takeDir = null; P.airT = 0; P.spin = P.flip = P.spinRate = P.flipRate = 0; P.grab = 0; P.wipeT = 0; P.boostT = 0;
   P.invuln = 1; P.yawVis = 0; clearSwitch(); P.combo.pts = 0; P.combo.mult = 0; P.combo.n = 0; P.combo.t = 0; P.carve = 0; P.popCD = 0.3; P.steerF = 0; P.poleT = 0; P.poleSide = 0;
+  P.charge = 0; P.hop = false; P.load = 0; P.bounceN = 0; clearDuo();
   cam.reset = true;
 }
 function forwardOf(out) { out.set(Math.sin(P.heading), 0, Math.cos(P.heading)); return out; }
@@ -845,7 +891,7 @@ function refreshCandidates() {
 
 function tryBoost() {
   if (P.state !== 'ride') return;
-  if (!P.grounded && !P.grind && !P.wall) { tryMonster(); return; } // in the air the button is MONSTER TRICK
+  if (!P.grounded && !P.grind && !P.wall && !P.hop) { tryMonster(); return; } // in the air the button is MONSTER TRICK
   const hype = P.hypeT > 0;
   if (hype || (P.boost >= TUNE.boostMin && P.boostT < 0.4)) {
     const fresh = P.boostT <= 0;
@@ -980,10 +1026,11 @@ function takeoff() { // just left the ground: classify the lip and shape the lau
     if (P.kick > 0.5 && !P.popped) { Sound.sfx.pop(0.7); FX.puffBurst(P.pos, SPRAY[P.surface], 8); }
   }
 }
-function launch() {
+function launch(hop) { // hop: thrown by the terrain (bump, bounce), not a jump. Steering carries on and no spin starts by accident
+  P.hop = !!hop; P.carveIn = false; clearDuo(); P.load = 0; 
   P.kick = 0; P.mega = null; P.slowmoDone = false; P.apexDone = false;
   P.grounded = false; P.airT = 0; P.spin = 0; P.flip = 0; P.spinRate = 0; P.flipRate = 0; P.grabT = 0; P.grabNames.length = 0; P.grabbing = false;
-  P.maxAbove = 0; IN.sx = IN.x; IN.sy = IN.y; P.airPress = !ctl.hold; P.popped = false; P.poleT = 0;
+  P.maxAbove = 0; if (!hop) reAnchor(); P.airPress = !ctl.hold; P.popped = false; P.poleT = 0;
   P.monster = null; P.monsterDone = null; P.spinGoal = null; P.flipGoal = null; P.spinKeep = 0; P.flipKeep = 0; P.hard = false; P.tuck = false;
   // v7: fold any visual yaw left over (landing residual, a sled half way round) into the air spin; stance = nearest 180
   const yo = wrapPi(P.swOff + P.yawVis), back = Math.abs(yo) > PI / 2;
@@ -1028,18 +1075,17 @@ function shouldLeave(drop, ns, h, dt) {
     return drop > 0.006 && ns * ns * kappa > G_ACC * n.y + (ctl.hold ? 12 : 0);
   }
   P.leaveWhy = 'crest';
-  // rolling over a crest: curvature over a speed-scaled baseline (so grid kinks don't count), plus strong glue
+  // rolling over a crest: curvature over a speed-scaled baseline (so grid kinks don't count)
   const hs = Math.hypot(P.vel.x, P.vel.z); if (hs < 1) return false;
-  const ux = P.vel.x / hs, uz = P.vel.z / hs, Lb = clamp(hs * 0.16, 2.5, 7);
+  const ux = P.vel.x / hs, uz = P.vel.z / hs, Lb = clamp(hs * 0.12, 2, 5);
   const hb = W.height(P.pos.x - ux * Lb, P.pos.z - uz * Lb), hf = W.height(P.pos.x + ux * Lb, P.pos.z + uz * Lb);
   const ypp = -(hf - 2 * h + hb) / (Lb * Lb); // > 0: convex
   if (ypp <= 0) return false;
   const yp = (hf - hb) / (2 * Lb);
   const need = hs * hs * ypp / Math.sqrt(1 + yp * yp); // centripetal accel needed to follow the surface
-  // only a cliff-like face ahead (steeper than ~55 deg) can throw you off a crest; any rollover gentler than that keeps you planted
-  if ((h - hf) / Lb < 1.43) return false;
   P.leaveInfo = { need: Math.round(need), ang0: Math.round(Math.atan((h - hb) / Lb) * 57.3), ang1: Math.round(Math.atan((hf - h) / Lb) * 57.3), v: Math.round(hs), Lb: +Lb.toFixed(1) };
-  return need > G_ACC * n.y + STICK + (ctl.hold ? 25 : 0);
+  const T = TUNE, held = P.onWall || P.twT > 0.1 || tunnelAt(P.pos.x, P.pos.z) || (W.megas.length && megaAt(P.pos.x, P.pos.z, 60));
+  return need > G_AIR * n.y + (held ? T.glueWall : P.tuck ? T.glueTuck : T.glue); // v10: gravity (and your legs) are all that hold you down
 }
 function stepGround(dt) {
   const n = P.n, K = RP.k;
@@ -1051,8 +1097,13 @@ function stepGround(dt) {
   // pre-wind (tilt mode, where a touch drag is free): drag sideways while crouched to load a spin for take-off
   if (ctl.hold && Tilt.active && RP.kind !== 'sled') { if (Math.abs(ctl.ax) > 0.5) P.prewind = Math.sign(ctl.ax); }
   else if (!ctl.release) P.prewind = 0;
-  if (ctl.release && P.popCD <= 0) {
-    const pre = clamp(ctl.holdTime / TUNE.chargeT, 0, 1);
+  // v10: only a real crouch charges a jump. With touch steering the finger is always down, so carving drains it again
+  if (ctl.hold) {
+    const carving = !Tilt.active && IN.down && Math.abs(ctl.steer) > TUNE.chargeCarve;
+    P.charge = carving ? Math.max(Math.min(P.charge, 0), P.charge - dt * 4) : Math.min(1, P.charge + dt / TUNE.chargeT);
+  } else if (!ctl.release) P.charge = 0;
+  if (ctl.release && P.popCD <= 0 && P.charge >= TUNE.chargeMin) {
+    const pre = P.charge; P.charge = 0;
     const pv = (TUNE.popBase + TUNE.popCharge * pre) * RP.air * K.pop * (sf === 1 ? K.powder : 1);
     P.vel.addScaledVector(n, pv * 0.75); P.vel.y += pv * 0.3;
     const pw = P.prewind;
@@ -1124,21 +1175,35 @@ function stepGround(dt) {
   // move & follow terrain
   P.pos.addScaledVector(P.vel, dt);
   const h = W.height(P.pos.x, P.pos.z);
+  P.groundT += dt; if (P.groundT > 0.35) P.bounceN = 0;
+  P.load *= Math.exp(-7 * dt);
   if (P.pos.y <= h + 0.001) {
     W.normal(P.pos.x, P.pos.z, _n2);
+    P.load += Math.max(0, -_n2.dot(P.vel)); // the slope coming up at you squeezes your legs
     const c = 1 - _n2.dot(n);
     if (c > 0.1 && _n2.dot(P.vel) > 0.5 && P.pos.y > h - 0.6 && (P.vel.y > Math.hypot(P.vel.x, P.vel.z) * 0.9 || nearLip(P.pos.x, P.pos.z))) { P.pos.y = h; P.leaveWhy = 'lip'; launch(); takeoff(); P.airT = 0; } // sharp lip edge: fly off, don't bend into the back face
     else { P.compress = Math.min(1, P.compress + c * 40); projectPreserve(P.vel, _n2, c > 0.05 ? 0.97 : 1); P.pos.y = h; }
   } else {
     const drop = P.pos.y - h;
-    if (shouldLeave(drop, ns, h, dt)) { launch(); takeoff(); }
+    if (shouldLeave(drop, ns, h, dt)) {
+      const crest = P.leaveWhy === 'crest', kick = crest && !P.tuck ? Math.min(TUNE.springMax, P.load * TUNE.spring) : 0;
+      if (crest) P.vel.addScaledVector(n, kick);
+      launch(P.leaveWhy !== 'lip'); takeoff();
+    }
     else { W.normal(P.pos.x, P.pos.z, _n2); projectPreserve(P.vel, _n2); P.pos.y = h; }
   }
   P.compress = damp(P.compress, 0, 6, dt);
   P.airT = 0; P.above = 0;
 }
-function timeToGround() { // seconds until we meet the snow again (plain gravity; terrain height under us)
-  const vy = P.vel.y, h = Math.max(0, P.above); return (vy + Math.sqrt(vy * vy + 2 * G_AIR * h)) / G_AIR;
+function timeToGround() { // seconds until we meet the snow again: flies the arc ahead against the real slope (v10; it used to
+  // assume flat ground under you, which on a steep run called a 2 s air "too low")
+  const vx = P.vel.x, vy = P.vel.y, vz = P.vel.z, H = 0.1; let g0 = P.above;
+  for (let t = H; t < 4; t += H) {
+    const g = P.pos.y + vy * t - 0.5 * G_AIR * t * t - W.height(P.pos.x + vx * t, P.pos.z + vz * t);
+    if (g <= 0) return t - H + H * clamp(g0 / Math.max(g0 - g, 1e-4), 0, 1);
+    g0 = g;
+  }
+  return 4;
 }
 function settleRate(a, rate, period, tLeft, snap, which, dt) {
   const goalK = which + 'Goal', keepK = which + 'Keep';
@@ -1189,34 +1254,40 @@ function stepMonster(dt) {
 function stepAir(dt) {
   const K = RP.k;
   // coyote time: a release just after leaving the ground still pops (but never stacks onto a kicker send)
-  if (ctl.release && !P.popped && P.airT < 0.15 && P.popCD <= 0) {
-    const pre = clamp(ctl.holdTime / TUNE.chargeT, 0, 1), pv = (TUNE.popBase + TUNE.popCharge * pre) * RP.air * K.pop;
+  if (ctl.release && !P.popped && P.airT < 0.15 && P.popCD <= 0 && P.charge >= TUNE.chargeMin) {
+    const pre = P.charge, pv = (TUNE.popBase + TUNE.popCharge * pre) * RP.air * K.pop;
     const lipLeave = P.leaveWhy === 'lip' && P.vel.y > 2;
     if (lipLeave && !P.mega) { // a late pop off a kicker lip: the SSX charge pop
       const add = TUNE.lipPop * (0.35 + 0.65 * pre) + 0.6;
       P.vel.y = Math.min(P.vel.y + add, KICK_VY * RP.air + TUNE.lipPop);
       if (P.airT < TUNE.lipWindow && pre > 0.6) { UI.trick('', 'PERFECT POP!', 0, 0); P.boost = clamp(P.boost + 0.03, 0, 1); }
     } else if (!P.mega) P.vel.y = Math.max(P.vel.y, Math.min(P.vel.y + pv, KICK_VY + 1.5));
-    P.popped = true; P.popCD = 0.25; P.airPress = true; P.pre = pre; Sound.sfx.pop(pre);
+    P.popped = true; P.hop = false; P.charge = 0; reAnchor(); P.popCD = 0.25; P.airPress = true; P.pre = pre; Sound.sfx.pop(pre);
   }
   P.airT += dt;
   P.vel.y -= G_AIR * dt; // plain gravity
   const sp = P.vel.length(); P.vel.multiplyScalar(1 - 0.0005 * sp * dt);
   const trk = RP.trk;
   const tGround = timeToGround(); // ballistic time to touchdown (terrain under you)
-  const mon = P.monster;
-  const ax = mon ? 0 : Math.abs(ctl.ax) > 0.16 ? ctl.ax : 0, ay = mon ? 0 : K.flip > 0 && Math.abs(ctl.ay) > 0.22 ? ctl.ay : 0;
+  if (P.duoBufT > 0) { if (!P.duo && !P.monster && P.airT > 0.05 && startDuo(P.duoBuf, tGround)) P.duoBufT = 0; }
+  // a hop turns into a proper air (tricks on) when it gets big, or when you put a finger down for it
+  if (P.hop && ((P.airT > 0.3 && tGround > 0.55) || (ctl.press && P.airPress))) { P.hop = false; P.carveIn = Math.abs(ctl.ax) > 0.16 && !ctl.press; reAnchor(); }
+  if (P.carveIn && Math.abs(ctl.ax) < 0.16) P.carveIn = false; // you were carving when the bump threw you: straighten up before that input spins you
+  const mon = P.monster || P.duo;
+  const ax = mon || P.hop || P.carveIn ? 0 : Math.abs(ctl.ax) > 0.16 ? ctl.ax : 0, ay = mon || P.hop ? 0 : K.flip > 0 && Math.abs(ctl.ay) > 0.22 ? ctl.ay : 0;
   const period = K.period;
   const snap = P.vel.y < 0 && tGround < 0.45 ? 11 : 7;
   // v9 spins with momentum: let go of the stick mid-spin and you carry round to the NEXT half turn in that direction when
   // there's air left for it (SSX auto-finish), else settle on the NEAREST one (forwards or switch, never forced forwards)
-  if (mon) { P.spinRate = mon.rate; }
+  if (P.duo) stepDuo(dt, tGround);
+  else if (mon) { P.spinRate = mon.rate; }
   else if (ax) { P.spinRate = damp(P.spinRate, -ax * K.spin * trk, TUNE.spinAcc, dt); P.spinGoal = null; P.spinKeep = Math.abs(P.spinRate); }
   else P.spinRate = settleRate(P.spin, P.spinRate, period, tGround, snap, 'spin', dt);
-  if (ay) { P.flipRate = damp(P.flipRate, -ay * K.flip * trk, TUNE.spinAcc, dt); P.flipGoal = null; P.flipKeep = Math.abs(P.flipRate); }
+  if (P.duo) { /* driven by the trick */ }
+  else if (ay) { P.flipRate = damp(P.flipRate, -ay * K.flip * trk, TUNE.spinAcc, dt); P.flipGoal = null; P.flipKeep = Math.abs(P.flipRate); }
   else P.flipRate = settleRate(P.flip, P.flipRate, TAU, tGround, snap - 1, 'flip', dt);
-  P.spin += P.spinRate * dt; P.flip += P.flipRate * dt;
-  if (mon) stepMonster(dt);
+  if (!P.duo) { P.spin += P.spinRate * dt; P.flip += P.flipRate * dt; }
+  if (P.monster) stepMonster(dt);
   // grab: hold still in the air
   if (!ctl.hold) P.airPress = true;
   const wantGrab = !mon && ((ctl.hold && P.airPress && ctl.still && !ax && !ay && P.airT > 0.12) || ctl.grabKey);
@@ -1226,7 +1297,8 @@ function stepAir(dt) {
   P.grab = damp(P.grab, P.grabbing ? 1 : 0, 14, dt);
   if (P.grabbing) P.grabT += dt;
   // tiny air control: lean the flight path with steer when not spinning (only a little)
-  if (!ax && Math.abs(ctl.steer) > 0.1) { const hs = Math.hypot(P.vel.x, P.vel.z); if (hs > 1) { const yaw = Math.atan2(P.vel.x, P.vel.z) - ctl.steer * 0.3 * dt; P.vel.x = Math.sin(yaw) * hs; P.vel.z = Math.cos(yaw) * hs; P.heading -= ctl.steer * 0.3 * dt; } }
+  if (!ax && Math.abs(ctl.steer) > 0.1) { const hs = Math.hypot(P.vel.x, P.vel.z); if (hs > 1) { const ys = ctl.steer * (P.hop ? TUNE.hopSteer : 0.3) * dt, yaw = Math.atan2(P.vel.x, P.vel.z) - ys; P.vel.x = Math.sin(yaw) * hs; P.vel.z = Math.cos(yaw) * hs; P.heading -= ys; } }
+  if (P.hop) P.steerF = damp(P.steerF, ctl.steer, 8, dt);
   if (railCand.length) airRailMagnet(dt);
   P.pos.addScaledVector(P.vel, dt);
   if (P.pos.y > P.maxY) P.maxY = P.pos.y;
@@ -1244,18 +1316,28 @@ function land(h) {
   P.pos.y = h; const n = P.n; W.normal(P.pos.x, P.pos.z, n); const K = RP.k;
   const sp = P.vel.length(); const vn = P.vel.dot(n); const impact = Math.max(0, -vn) / (sp + 1e-3) * (P.mega ? 0.6 : 1); // mega landings are extra forgiving
   const period = K.period;
+  if (P.duo && P.duo.t > P.duo.dur * 0.78) finishDuo(); // nearly round: you get it
   const tgt = Math.round(P.spin / period) * period; const remS = P.spin - tgt; const remF = wrapPi(P.flip);
-  const flips = Math.round(Math.abs(P.flip) / TAU), halves = Math.round(Math.abs(tgt) / PI);
-  const didTrick = halves > 0 || flips > 0 || P.grabT > 0.2;
+  // what you spun by hand, on top of any two-finger tricks (those are scored on their own)
+  const flips = Math.abs(Math.round(P.flip / TAU) - P.duoFlips), halves = Math.abs(Math.round(tgt / PI) - P.duoHalves);
+  const didTrick = halves > 0 || flips > 0 || P.grabT > 0.2 || !!P.duo || P.duoLog.length > 0;
+  P.groundT = 0; P.charge = ctl.hold && P.airPress ? -0.5 : ctl.hold ? P.charge : 0; // a finger put down in the air isn't a crouch yet
   P.lastAir = { info: P.leaveInfo, why: P.leaveWhy, x: Math.round(P.pos.x), z: Math.round(P.pos.z), t: P.airT, h: P.maxY - P.takeoffY, above: P.maxAbove, mega: P.mega ? P.mega.name : '', u: P.mega ? (P.pos.x - P.mega.x) * P.mega.hx + (P.pos.z - P.mega.z) * P.mega.hz : 0 };
+  if (P.hop && !didTrick && P.airT >= 0.22 && P.airT < 0.8) { // v10: came off a bump and back down. No callout, just a thump (and maybe a skip)
+    P.vel.addScaledVector(n, -vn); P.vel.setLength(sp * (1 - 0.12 * clamp(impact - 0.15, 0, 1))); P.grounded = true; P.spin = P.flip = 0;
+    P.compress = Math.min(1, P.compress + Math.max(0, -vn) * 0.12);
+    if (vn < -2.5) { Sound.sfx.land(1); FX.puffBurst(P.pos, SPRAY[W.surface(P.pos.x, P.pos.z)], 4); }
+    bounce(-vn); return;
+  }
   if (P.airT < 0.22 && !didTrick) { // micro hop: no fuss
     P.vel.addScaledVector(n, -vn); P.vel.setLength(sp * (impact < 0.5 ? 1 : 0.9)); P.grounded = true; P.spin = P.flip = 0; return;
   }
-  const tol = P.airT < 1.2 ? 0.35 : 0.1; // short hops: extra forgiving
+  // short hops: extra forgiving. v10: and an air you didn't ask for never bails you on a half-finished spin
+  const tol = P.airT < 1.2 ? 0.35 : !P.popped && P.leaveWhy !== 'lip' && P.leaveWhy !== 'grind' ? 0.3 : 0.1;
   if (P.monster) { const m = P.monster; if (m.t > m.dur * 0.8) { P.monsterDone = m; P.monster = null; } } // nearly done: you get it
-  const bad = !!P.monster || Math.abs(remS) > K.land + tol || Math.abs(remF) > 1.25 + tol || (P.grab > 0.8 && P.airT > 0.6 && impact > 0.75);
+  const bad = !!P.monster || !!P.duo || Math.abs(remS) > K.land + tol || Math.abs(remF) > 1.25 + tol || (P.grab > 0.8 && P.airT > 0.6 && impact > 0.75);
   P.grounded = true;
-  if (bad) P.lastBad = { remS: +remS.toFixed(2), remF: +remF.toFixed(2), impact: +impact.toFixed(2), grab: +P.grab.toFixed(2), mon: !!P.monster, air: +P.airT.toFixed(2), rate: +P.spinRate.toFixed(1) };
+  if (bad) P.lastBad = { remS: +remS.toFixed(2), remF: +remF.toFixed(2), impact: +impact.toFixed(2), grab: +P.grab.toFixed(2), mon: !!P.monster, duo: !!P.duo, air: +P.airT.toFixed(2), rate: +P.spinRate.toFixed(1) };
   if (bad && P.invuln <= 0) { P.spin = P.flip = 0; clearSwitch(); P.wipeWhy = 'land'; wipeout(); return; }
   // v9 landing quality: PERFECT (clean, rotation finished, not grabbing) / GOOD / SLOPPY. Perfect gives a speed kick.
   const PF = TUNE.perfect;
@@ -1279,7 +1361,70 @@ function land(h) {
   P.jumps++;
   scoreJump(halves, flips, Math.sign(P.flip || remF) || 1, q, P.swTake, impact, fakie, classifyTransfer());
   Events.onLand(q);
+  P.duoLog.length = 0; P.duoHalves = P.duoFlips = 0;
+  if (q > 0) bounce(-vn);
 }
+function bounce(vin) { // v10: a hard hit rebounds. Crouch to soak it up
+  if (P.state !== 'ride' || P.tuck || (ctl.hold && Math.abs(ctl.steer) < TUNE.tuckSteer) || P.bounceN >= 2) return;
+  const up = Math.min(TUNE.bounceMax, (vin - TUNE.bounceMin) * TUNE.bounce); if (up < 0.5) return;
+  const c = P.compress, k = P.bounceN; launch(true); P.bounceN = k + 1; P.compress = c;
+  P.vel.addScaledVector(P.n, up); P.pos.y += 0.03; P.leaveWhy = 'bounce';
+  P.takeoffY = P.maxY = P.pos.y; P.takeDir = null; P.takeLip = null; P.takeSpine = null; P.runFall = null;
+}
+// ---------------------------------------------------------------- v10 TWO-FINGER TRICKS
+// Two fingers down in the air, swipe each one up / down / left / right: 16 pairs (left finger first), 16 tricks.
+//   sp = half turns (+ = left), fl = flips (+ = back), ro = barrel rolls (+ = right shoulder down), arm = arm pose, d = seconds
+const DUO = {
+  UU: { sp: 0, fl: 2, ro: 0, arm: 3, grab: -1, d: 1.0, pts: 1500, n: ['Double Backflip', 'Double Backflip', 'Double Loop'] },
+  DD: { sp: 0, fl: -2, ro: 0, arm: 3, grab: -1, d: 1.0, pts: 1500, n: ['Double Frontflip', 'Double Frontflip', 'Double Nosedive'] },
+  LL: { sp: 4, fl: 0, ro: 0, arm: 3, grab: 1, d: 0.85, pts: 1200, n: ['Melon 720', 'Mute 720', 'Superman 720'] },
+  RR: { sp: -4, fl: 0, ro: 0, arm: 3, grab: 0, d: 0.85, pts: 1200, n: ['Indy 720', 'Safety 720', 'No Hands 720'] },
+  UD: { sp: 0, fl: 0, ro: 2, arm: 2, grab: -1, d: 0.95, pts: 1400, n: ['Barrel Roll Right', 'Barrel Roll Right', 'Barrel Roll Right'] },
+  DU: { sp: 0, fl: 0, ro: -2, arm: 2, grab: -1, d: 0.95, pts: 1400, n: ['Barrel Roll Left', 'Barrel Roll Left', 'Barrel Roll Left'] },
+  LR: { sp: 0, fl: 1, ro: 0, arm: 1, grab: -1, split: 1, d: 0.85, pts: 1100, n: ['Superman Layout', 'Spread Eagle Flip', 'Flying Squirrel Flip'] },
+  RL: { sp: 0, fl: 3, ro: 0, arm: 3, grab: -1, ball: 1, d: 1.15, pts: 2100, n: ['Cannonball Triple', 'Cannonball Triple', 'Cannonball Triple'] },
+  UL: { sp: 4, fl: 1, ro: 0, arm: 2, grab: -1, d: 0.95, pts: 1600, n: ['Rodeo 720', 'Cork 720', 'Tornado 720'] },
+  UR: { sp: -4, fl: 1, ro: 0, arm: 2, grab: -1, d: 0.95, pts: 1600, n: ['Backside Rodeo 720', 'Flatspin 720', 'Twister 720'] },
+  DL: { sp: 4, fl: -1, ro: 0, arm: 2, grab: -1, d: 0.95, pts: 1600, n: ['Misty 720', 'Misty 720', 'Corkscrew Dive'] },
+  DR: { sp: -4, fl: -1, ro: 0, arm: 2, grab: -1, d: 0.95, pts: 1600, n: ['Underflip 720', 'Bio 720', 'Death Spiral'] },
+  LU: { sp: 2, fl: 0, ro: -1, arm: 1, grab: 2, d: 0.8, pts: 1300, n: ['Method Roll 360', 'Japan Roll 360', 'Kick Out Roll 360'] },
+  RU: { sp: -2, fl: 0, ro: 1, arm: 1, grab: 3, d: 0.8, pts: 1300, n: ['Stalefish Roll 360', 'Tail Roll 360', 'Tweak Roll 360'] },
+  LD: { sp: 0, fl: -1, ro: -1, arm: 0, grab: -1, split: 1, d: 0.9, pts: 1450, n: ['Haakon Roll', 'Iron Cross Roll', 'Kamikaze Roll'] },
+  RD: { sp: 0, fl: -1, ro: 1, arm: 0, grab: -1, split: 1, d: 0.9, pts: 1450, n: ['Crippler Roll', 'Daffy Roll', 'Banshee Roll'] },
+};
+const ARROW = { U: '↑', D: '↓', L: '←', R: '→' };
+function clearDuo() { P.duo = null; P.duoLog.length = 0; P.duoHalves = P.duoFlips = 0; P.roll = 0; }
+function startDuo(key, tLeft) { // true = the gesture is used up
+  const D = DUO[key]; if (!D) return true;
+  if (tLeft < D.d * 0.62) { if (P.airT > 0.25 || P.popped) { UI.trick('', 'TOO LOW!', 2, 0); Sound.sfx.back(); return true; } return false; }
+  const s0 = P.spin, f0 = P.flip, trk = RP.trk;
+  const sB = Math.round(s0 / PI) * PI, fB = Math.round(f0 / TAU) * TAU;
+  P.duo = { key, D, t: 0, dur: clamp(Math.min(D.d * 1.2 / trk, tLeft - 0.2), D.d * 0.5, D.d * 1.2), name: D.n[RP.kind === 'ski' ? 1 : RP.kind === 'sled' ? 2 : 0],
+    s0, f0, s1: sB + D.sp * PI, f1: fB + D.fl * TAU, r1: D.ro * TAU };
+  P.hop = false; P.grabbing = false; if (D.grab >= 0) P.grabStyle = D.grab;
+  P.spinGoal = P.flipGoal = null;
+  UI.trick(P.duo.name.toUpperCase(), ARROW[key[0]] + ' ' + ARROW[key[1]], 0, 2);
+  FX.kick(0.6); Sound.sfx.whoosh(true); Music.hit('trick', 0.6);
+  return true;
+}
+function stepDuo(dt, tLeft) {
+  const m = P.duo, D = m.D;
+  // running out of air: whip round faster (up to half as fast again) rather than case it
+  const rem = m.dur - m.t; m.t += dt * clamp(rem / Math.max(tLeft - 0.05, 0.05), 1, 1.5);
+  const k = clamp(m.t / m.dur, 0, 1), e = k + Math.sin(k * TAU) * -0.09; // eases in and out, always finishes square
+  const s = lerp(m.s0, m.s1, e), f = lerp(m.f0, m.f1, e);
+  P.spinRate = (s - P.spin) / dt; P.flipRate = (f - P.flip) / dt; P.spin = s; P.flip = f; P.roll = m.r1 * e;
+  if (k >= 1) finishDuo();
+}
+function finishDuo() {
+  const m = P.duo, D = m.D; P.duo = null; P.spin = m.s1; P.flip = m.f1; P.roll = 0; P.spinRate = P.flipRate = 0; P.spinKeep = P.flipKeep = 0; P.spinGoal = m.s1; P.flipGoal = m.f1;
+  const again = P.duoLog.some(d => d.key === m.key);
+  P.duoLog.push({ key: m.key, name: m.name, pts: D.pts * (again ? 0.4 : 1) }); P.duoHalves += D.sp; P.duoFlips += D.fl;
+}
+function duoPoints() { // chaining different ones in a single air pays extra
+  let s = 0; for (const d of P.duoLog) s += d.pts; return s * (1 + 0.25 * Math.max(0, new Set(P.duoLog.map(d => d.key)).size - 1)) * (0.7 + 0.3 * RP.trk);
+}
+const duoNames = () => P.duoLog.length > 2 ? P.duoLog.length + ' Trick Chain' : P.duoLog.map(d => d.name).join(' + ');
 function trickName(halves, flips, flipDir) {
   const deg = halves * 180, kind = RP.kind;
   let s = '';
@@ -1309,13 +1454,15 @@ function scoreJump(halves, flips, flipDir, q, sw, impact, fakie, transfer) {
   const qText = ['PERFECT!', 'GOOD', 'SLOPPY'][q];
   const mon = P.monsterDone; P.monsterDone = null;
   if (mon) { pts += Math.round(TUNE.monsterPts * (P.hypeT > 0 ? 1.5 : 1) * RP.trk * [1.2, 1, 0.7][q] / 10) * 10; name = mon.name + (name ? ' + ' + name : ''); }
+  const duo = P.duoLog.length;
+  if (duo) { pts += Math.round(duoPoints() * [1.25, 1, 0.6][q] * (bigAir ? 2 : 1) * (P.hypeT > 0 ? 1.25 : 1) / 10) * 10; name = duoNames() + (name && name !== 'Big Air' && name !== 'Huge Air' ? ' + ' + name : ''); }
   if (pts > 0 && name) {
     addCombo(name, pts);
-    const big = pts >= 2500 || (P.mega && P.airT > 2) || !!mon;
-    UI.trick(name, '+' + pts + '  ' + qText, q, halves + flips * 2 + (grabbed ? 1 : 0), false, big);
+    const big = pts >= 2500 || (P.mega && P.airT > 2) || !!mon || duo > 1;
+    UI.trick(name, '+' + pts + '  ' + qText, q, halves + flips * 2 + duo * 2 + (grabbed ? 1 : 0), false, big);
     if (big) { FX.shake(0.25); FX.puffBurst(P.pos, 'confetti', 14); }
     Sound.sfx.trick(Math.min(6, halves + flips * 2));
-    Music.hit(halves + flips + (grabbed ? 1 : 0) > 0 ? 'trick' : 'land', clamp(pts / 3000, 0.2, 1));
+    Music.hit(halves + flips + duo + (grabbed ? 1 : 0) > 0 ? 'trick' : 'land', clamp(pts / 3000, 0.2, 1));
     Events.onTrick(pts, name, P.airT);
   } else if (P.airT > 0.6) { UI.trick('', qText, q, 0); if (q === 0 && P.airT > 1) Music.hit('land'); }
   P.boost = clamp(P.boost + pts / TUNE.trickFill * (mon ? 0.4 : 1) + (q === 0 ? TUNE.perfect.boost : q === 1 ? TUNE.good.boost : 0) + P.airT * 0.01, 0, 1);
@@ -1333,7 +1480,7 @@ function bankCombo() {
 const WIPE_WORDS = ['BONK!', 'SPLAT!', 'YARD SALE!', 'OOF!', 'FACE PLANT!', 'EAT SNOW!', 'BAILED!'];
 function wipeout() {
   if (P.state === 'wipe') return;
-  P.state = 'wipe'; P.wipeT = 1.15; P.grind = null; P.wall = null; P.grounded = true; P.grab = 0; P.monster = null; P.monsterDone = null; P.hard = P.tuck = false;
+  P.state = 'wipe'; P.wipeT = 1.15; P.grind = null; P.wall = null; P.grounded = true; P.grab = 0; clearDuo(); P.hop = false; P.charge = 0; P.monster = null; P.monsterDone = null; P.hard = P.tuck = false;
   if (P.hypeT > 0) { P.hypeT = 0; P.boost = 0.35; UI.trick('', 'HYPE LOST', 2, 0); }
   if (P.combo.pts > 0) UI.trick('COMBO LOST', '', 2, 0);
   P.combo.pts = 0; P.combo.mult = 0; P.combo.t = 0; P.combo.n = 0;
@@ -1378,11 +1525,15 @@ function tryGrind() {
     // the style you come in with: drag/tilt hard to one side for a boardslide, straight for a 50-50
     P.gStyle = RP.kind === 'sled' ? 0 : Math.abs(ctl.ax) > 0.35 ? Math.sign(ctl.ax) : (r.kind === 'box' && RP.kind !== 'ski' ? 0 : (RP.kind === 'ski' ? 1 : 0));
     P.gYaw = P.gStyle * PI / 2 * (RP.kind === 'ski' ? 1 : 1);
-    P.grounded = false; P.flip = 0; P.yawVis = 0; P.spin = 0;
+    bankDuo(); P.grounded = false; P.flip = 0; P.yawVis = 0; P.spin = 0;
     Sound.sfx.land(1); Sound.sfx.clank && Sound.sfx.clank(r.kind === 'box');
     return true;
   }
   return false;
+}
+function bankDuo() { // came down on a rail or a wall: finished two-finger tricks still count
+  if (P.duoLog.length) { const pts = Math.round(duoPoints() / 10) * 10, nm = duoNames(); addCombo(nm, pts); P.boost = clamp(P.boost + pts / TUNE.trickFill, 0, 1); Events.onTrick(pts, nm, P.airT); UI.trick(nm, '+' + pts, 1, 2); }
+  clearDuo(); P.hop = false;
 }
 function airRailMagnet(dt) { // SSX-style: a rail or box you're dropping onto pulls you onto its line (sideways only, a little)
   const p = P.pos, hs = Math.hypot(P.vel.x, P.vel.z); if (hs < 5 || P.vel.y > 3) return;
@@ -1445,7 +1596,7 @@ function stepGrind(dt) {
     const nm = grindName();
     addCombo(nm, pts); UI.trick(nm, '+' + pts, 1, 1 + (P.grindSegs > 1 ? 1 : 0)); P.boost = clamp(P.boost + 0.05 + P.grindT * 0.04, 0, 1);
     Events.onTrick(pts, nm, 0);
-    P.leaveWhy = 'grind'; launch(); P.vel.y += jump ? 5.5 : 1.2;
+    P.leaveWhy = 'grind'; launch(); P.charge = 0; P.vel.y += jump ? 5.5 : 1.2;
     // style yaw carries into the air and eases out (nearest 180 kept: a boardslide pops back to the way you came on)
     P.yawVis = 0; P.spin = wrapPi(P.gYaw || 0); P.gYaw = 0;
     if (jump) { P.vel.x += -Math.cos(P.heading) * ctl.steer * 3; P.vel.z += Math.sin(P.heading) * ctl.steer * 3; Sound.sfx.pop(0.5); }
@@ -1470,7 +1621,7 @@ function tryWall() {
     const along = P.vel.x * w.ux + P.vel.z * w.uz, into = -(P.vel.x * nx + P.vel.z * nz);
     if (Math.abs(along) < hs * 0.5 || into < -1) continue;
     P.wall = { w, side: q.side, nx, nz, dir: Math.sign(along), t: q.t, y: Math.max(0, P.pos.y - base), vy: Math.max(P.vel.y, 0) + Math.max(0, into) * 0.55 + (P.grounded ? 2.5 : 0.5), v: Math.abs(along), T: 0 };
-    P.grounded = false; P.spin = Math.round(P.spin / PI) * PI; P.flip = 0; P.yawVis = 0; P.spinRate = P.flipRate = 0;
+    bankDuo(); P.grounded = false; P.spin = Math.round(P.spin / PI) * PI; P.flip = 0; P.yawVis = 0; P.spinRate = P.flipRate = 0;
     P.airT = 0; Sound.sfx.land(1); FX.puffBurst(P.pos, 'snow', 6);
     return true;
   }
@@ -1699,9 +1850,10 @@ const pose = { crouch: 0, lean: 0, grab: 0, grabStyle: 0, flail: 0, tuck: 0, ped
 let playerRider = null;
 function updatePlayerVisual(dt) {
   if (!playerRider) return;
-  const upT = P.grounded || P.grind ? P.n : _ey;
+  if (P.hop) W.normal(P.pos.x, P.pos.z, _hn); // skipping over bumps you stay lined up with the slope
+  const upT = P.grounded || P.grind ? P.n : P.hop ? _hn : _ey;
   if (P.wall) { _wu.set(P.wall.nx * 0.85, 0.75, P.wall.nz * 0.85).normalize(); P.up.lerp(_wu, 1 - Math.exp(-12 * dt)); }
-  else if (P.grind) P.up.lerp(_ey, 1 - Math.exp(-10 * dt)); else P.up.lerp(upT, 1 - Math.exp(-(P.grounded ? 14 : 3) * dt));
+  else if (P.grind) P.up.lerp(_ey, 1 - Math.exp(-10 * dt)); else P.up.lerp(upT, 1 - Math.exp(-(P.grounded ? 14 : P.hop ? 6 : 3) * dt));
   P.yawVis = damp(P.yawVis, 0, P.grounded || P.grind ? 9 : 0, dt);
   const sp = P.vel.length();
   // v7 switch: board/skis stay switch. A sled can't really ride backwards: after a moment it slowly swings round.
@@ -1710,13 +1862,18 @@ function updatePlayerVisual(dt) {
     if (RP.kind === 'sled' && P.swT > 1.2) { P.swOff = damp(P.swOff, 0, 1.4, dt); if (P.swOff < 0.06) { P.swOff = 0; P.sw = false; } }
   } else if (!P.sw && RP.kind === 'sled' && P.grounded) P.swOff = damp(P.swOff, 0, 6, dt);
   const face = Math.cos(P.swOff); // lean mirrors when the model faces backwards
-  const lean = P.grounded && P.state === 'ride' ? clamp(P.steerF * (P.hard ? 1.25 : 1), -1, 1) * clamp(sp / 18, 0.2, 1) * face : 0;
+  const lean = (P.grounded || P.hop) && P.state === 'ride' ? clamp(P.steerF * (P.hard ? 1.25 : 1), -1, 1) * clamp(sp / 18, 0.2, 1) * face : 0;
   const roll = -lean * 0.42 + (P.grind ? Math.sin(G.sim * 9) * 0.05 : 0);
   const wipeSpin = P.state === 'wipe' ? (1.15 - P.wipeT) * 9 : 0;
-  orientRider(playerRider.root, P.pos, P.up, P.heading, P.spin + P.yawVis + P.swOff + wipeSpin + (P.grind ? P.gYaw || 0 : 0), P.state === 'wipe' ? 0 : P.flip, roll);
+  orientRider(playerRider.root, P.pos, P.up, P.heading, P.spin + P.yawVis + P.swOff + wipeSpin + (P.grind ? P.gYaw || 0 : 0), P.state === 'wipe' ? 0 : P.flip, roll + (P.grounded ? 0 : P.roll));
   pose.crouch = clamp((ctl.hold ? 0.55 + Math.min(ctl.holdTime, 0.6) * 0.5 : 0.15) + P.compress * 0.5, 0, 1);
+  { // two-finger tricks: arms, tuck and legs take the trick's shape through the middle of the move
+    const m = P.duo, on = m ? Math.sin(PI * clamp(m.t / m.dur, 0, 1)) ** 0.5 : 0;
+    if (m) { pose.arm = m.D.arm; if (m.D.grab >= 0) P.grab = Math.max(P.grab, on); if (m.D.ball || m.D.fl === 2 || m.D.fl === -2) pose.crouch = Math.max(pose.crouch, on); else if (m.D.split) pose.crouch *= 1 - on; }
+    pose.armK = damp(pose.armK || 0, on, 16, dt); pose.split = damp(pose.split || 0, m && m.D.split ? on : 0, 16, dt);
+  }
   pose.lean = lean; pose.grab = P.grab; pose.grabStyle = P.grabStyle;
-  pose.flail = !P.grounded && !P.grind && !P.wall && P.airT > 0.5 && P.grab < 0.2 && Math.abs(P.spinRate) < 1 && Math.abs(P.flipRate) < 1 ? clamp((P.airT - 0.5) * 1.5, 0, 0.7) : 0;
+  pose.flail = !P.grounded && !P.grind && !P.wall && !P.duo && P.airT > 0.7 && P.grab < 0.2 && Math.abs(P.spinRate) < 1 && Math.abs(P.flipRate) < 1 ? clamp((P.airT - 0.7) * 1.5, 0, 0.7) : 0;
   if (P.monster) pose.flail = 0.25 + 0.25 * Math.sin(P.monster.t * 18); // monster tricks: all limbs, big style
   pose.tuck = P.grounded && P.tuck ? 1 : 0; pose.pedal = 0;
   // skis: pole plant pulse on the inside of a hard turn (steer > 0 = turning right)
@@ -1730,7 +1887,7 @@ function updatePlayerVisual(dt) {
     const air = !P.grounded && !P.grind && !P.wall && P.state === 'ride';
     const tricking = air && (Math.abs(P.spinRate) > 2.5 || Math.abs(P.flipRate) > 2.5 || P.grabbing || P.above > 8);
     const on = tricking || (P.boostT > 0 && P.state === 'ride');
-    const col = P.monster || (P.hypeT > 0 && !tricking) ? '#FF3BD4' : P.boostT > 0 && !tricking ? '#5FD3FF' : P.above > 8 ? '#FF5A8A' : '#FFD12A';
+    const col = P.monster || P.duo || (P.hypeT > 0 && !tricking) ? '#FF3BD4' : P.boostT > 0 && !tricking ? '#5FD3FF' : P.above > 8 ? '#FF5A8A' : '#FFD12A';
     try {
       playerRider.root.updateMatrixWorld();
       _tipA.set(0, 0.1, RP.k.tip); playerRider.root.localToWorld(_tipA);
@@ -1740,7 +1897,7 @@ function updatePlayerVisual(dt) {
   }
   if (typeof ART.setShadowFocus === 'function') { try { ART.setShadowFocus(P.pos); } catch (e) { } }
 }
-const _tipA = new V3(), _tipB = new V3(), _wu = new V3();
+const _hn = new V3(0, 1, 0), _tipA = new V3(), _tipB = new V3(), _wu = new V3();
 
 // ---------------------------------------------------------------- RIVAL AI (trail followers, Downhill Domination combat)
 const rivalPool = new Map();
@@ -1821,7 +1978,7 @@ class Rival {
     this.wobble = damp(this.wobble, lean, 4, dt);
     const stunSpin = this.stun > 0 ? this.stun * 5 : 0;
     orientRider(m.root, this.pos, this.up, this.heading, this.spin + stunSpin, this.flip, -this.wobble * 0.35);
-    pose.crouch = this.air ? 0.3 : 0.45; pose.lean = this.wobble; pose.grab = this.air && this.airT > 0.3 && this.spinTarget === 0 ? 1 : 0; pose.grabStyle = this.ci % 4;
+    pose.armK = 0; pose.split = 0; pose.crouch = this.air ? 0.3 : 0.45; pose.lean = this.wobble; pose.grab = this.air && this.airT > 0.3 && this.spinTarget === 0 ? 1 : 0; pose.grabStyle = this.ci % 4;
     pose.flail = 0; pose.tuck = this.v > 28 ? 1 : 0; pose.pedal = 0; pose.poleL = this.kind === 'ski' && this.wobble < -0.45 ? clamp(-this.wobble - 0.45, 0, 0.6) * 1.6 : 0; pose.poleR = this.kind === 'ski' && this.wobble > 0.45 ? clamp(this.wobble - 0.45, 0, 0.6) * 1.6 : 0; pose.wipe = this.stun > 0 ? 1 : 0; pose.t = G.sim + this.ci;
     try { m.setPose(pose); } catch (e) { }
   }
@@ -1839,7 +1996,7 @@ function updateCamera(dt) {
     const travelYaw = hs > 3 ? Math.atan2(P.vel.x, P.vel.z) : P.heading;
     const snap = cam.reset;
     if (cam.reset) { cam.yaw = travelYaw; cam.big = 0; }
-    cam.yaw = dampAngle(cam.yaw, travelYaw, P.grounded || P.grind || P.wall ? 3.4 : 1.2, dt);
+    cam.yaw = dampAngle(cam.yaw, travelYaw, P.grounded || P.grind || P.wall ? 3.4 : P.hop ? 2.8 : 1.2, dt);
     const gy = W.height(P.pos.x, P.pos.z);
     const air = P.grounded || P.wall ? 0 : clamp(P.pos.y - gy, 0, 60);
     const tun = tunnelAt(P.pos.x, P.pos.z); cam.tun = damp(cam.tun || 0, tun ? 1 : 0, 5, dt);
@@ -2927,7 +3084,7 @@ const UI = (() => {
   let lastEvHtml = '';
   function eventHud(html) { if (html === lastEvHtml) return; lastEvHtml = html; el.ev.style.display = html ? '' : 'none'; if (html) el.ev.innerHTML = html; }
   function showHud() { hud.classList.add('show'); touch.classList.add('on'); el.warp.style.display = G.mode === 'free' && !Events.cur ? '' : 'none'; }
-  function hideHud() { hud.classList.remove('show'); touch.classList.remove('on'); el.prompt.classList.remove('show'); warn(''); smackHint(0); IN.down = false; IN.pid = null; }
+  function hideHud() { hud.classList.remove('show'); touch.classList.remove('on'); el.prompt.classList.remove('show'); warn(''); smackHint(0); IN.down = false; IN.pid = null; duoEnd(); }
   // ---- prompt for event starts in free roam
   let promptEv = null;
   function eventPrompt(ev) {
@@ -2949,8 +3106,10 @@ const UI = (() => {
     return `<div class="cp-h" style="font-size:22px">HOW TO RIDE ${tilt ? '· TILT' : ''}</div><div class="g">
       ${tilt ? '<b>TILT ⟷</b><span>tip the phone to carve left &amp; right</span>' : '<b>DRAG ⟷</b><span>carve left and right</span>'}
       <b>HOLD</b><span>crouch: tuck for speed on straights · steer hard while holding to powerslide</span>
-      <b>RELEASE</b><span>pop! a longer crouch pops higher · pop right on a kicker lip for a PERFECT POP</span>
+      <b>RELEASE</b><span>jump! longer crouch = higher · on a kicker lip = PERFECT POP</span>
+      <b>BUMPS</b><span>they throw you at speed · crouch to soak them up</span>
       <b>IN AIR</b><span>${air}${tilt && k !== 'sled' ? ' · drag sideways while crouching to pre-wind a spin' : ''}</span>
+      <b>2 FINGERS</b><span>in the air, swipe both at once: ↑↑ ↑↓ ←↑ ↓→ … 16 tricks, swipe again to chain</span>
       <b>LAND</b><span>finish your spin for a PERFECT: speed + boost (switch landings are fine)</span>
       <b>KICKERS</b><span>hit them straight and fast; the big ones send you</span>
       <b>RAILS</b><span>drop onto rails &amp; boxes to grind · drag sideways to switch slide · release to hop off</span>
@@ -2975,7 +3134,7 @@ const UI = (() => {
     if (hint.classList.contains('show') && G.sim - hintT > 7) hideHint();
     // jump charge: the crouch meter fills while you hold (on the ground); reads TUCK / HARD CARVE as you ride
     { const on = ctl.hold && P.grounded && !P.grind && P.state === 'ride' && G.state === 'ride';
-      const f = on ? clamp(ctl.holdTime / TUNE.chargeT, 0, 1) : 0;
+      const f = on ? clamp(P.charge, 0, 1) : 0;
       if (on !== hudCh.on) { hudCh.on = on; el.charge.classList.toggle('show', on); }
       if (on) { el.chargeI.style.transform = 'scaleX(' + f.toFixed(2) + ')'; const lab = P.hard ? 'HARD CARVE' : f >= 1 ? 'FULL CHARGE!' : P.tuck ? 'TUCK · CHARGE' : 'CHARGE'; if (lab !== hudCh.lab) { hudCh.lab = lab; el.chargeB.textContent = lab; el.charge.classList.toggle('full', f >= 1); } } }
     if (hudT < 1 / 15) return; hudT = 0;
@@ -2987,7 +3146,7 @@ const UI = (() => {
     // boost: 3 tiers like SSX (green -> yellow = MONSTER tricks -> magenta HYPE = free boost)
     const hype = P.hypeT > 0, bf = Math.round((hype ? P.hypeT / TUNE.hypeT : P.boost) * 100) / 100;
     if (bf !== lastBoost) { lastBoost = bf; el.boostFl.style.strokeDasharray = (bf * 100).toFixed(1) + ' 100'; }
-    const inAir = !P.grounded && !P.grind && !P.wall && P.state === 'ride', monOk = hype || P.boost >= TUNE.yellow;
+    const inAir = !P.grounded && !P.hop && !P.grind && !P.wall && P.state === 'ride', monOk = hype || P.boost >= TUNE.yellow;
     const tier = hype ? 'hype' : P.boost >= TUNE.yellow ? 'yel' : 'grn';
     const cls = tier + (P.boostT > 0 ? ' on' : '') + (inAir && monOk && !P.monster ? ' mon' : '') + (!hype && !inAir && P.boost < TUNE.boostMin ? ' empty' : '');
     if (cls !== boostCls) { boostCls = cls; el.boost.className = 'cp-boost ' + cls; el.boostLb.textContent = inAir ? (monOk ? 'MONSTER!' : 'BOOST') : hype ? 'HYPE!' : 'BOOST'; el.boostTier.textContent = hype ? 'HYPE' : tier === 'yel' ? 'MONSTER' : ''; hud.classList.toggle('hype', hype); }
@@ -3476,6 +3635,7 @@ const Portraits = {
 // ---------------------------------------------------------------- MAIN LOOP
 function simulate(dt) {
   G.sim += dt;
+  if (ctl.duo) { P.duoBuf = ctl.duo; P.duoBufT = 0.4; } else if (P.duoBufT > 0) P.duoBufT -= dt; // swiped a touch early: wait for the air
   if (ctl.boost) tryBoost();
   updateHype(dt);
   refreshCandidates(); updateAssist();
@@ -3534,7 +3694,7 @@ function tick(dt) {
   const sp = P.vel.length(), ride = G.state === 'ride';
   Sound.setRide(sp, P.wall ? 0.8 : P.carve, P.grounded || !!P.wall, P.wall ? 5 : P.surface, !!P.grind, ride && P.state === 'ride', RP.kind);
   const inten = ride ? clamp((sp - 6) / 38, 0, 1) * 0.75 + (Events.cur ? 0.15 : 0) + (P.boostT > 0 ? 0.25 : 0) + (P.hypeT > 0 ? 0.3 : 0) + (P.combo.mult > 2 ? 0.1 : 0) : 0;
-  Music.setIntensity(clamp(inten, 0, 1), dt); Music.setAir(ride && !P.grounded && !P.grind && !P.wall && P.state === 'ride' && P.airT > 0.3);
+  Music.setIntensity(clamp(inten, 0, 1), dt); Music.setAir(ride && !P.grounded && !P.grind && !P.wall && P.state === 'ride' && !P.hop && P.airT > 0.3);
   if (typeof MAPX.update === 'function') { try { MAPX.update(G.time, camera); } catch (e) { if (!tick._mw) { tick._mw = 1; console.warn('MAP.update failed: ' + (e && e.stack || e)); } } }
   if (typeof ART.update === 'function') { try { ART.update(dt, camera); } catch (e) { if (!tick._warned) { tick._warned = 1; console.warn('ART.update failed: ' + (e && e.stack || e)); } } }
 }
@@ -3630,7 +3790,7 @@ window.__game = {
   setRide(kind, ci) { if (kind) G.ride = kind; if (ci != null) G.charIdx = ci; Game.prepareRide(); },
   screen(name) { const f = { title: UI.titleScreen, rider: UI.riderScreen, ride: UI.rideScreen, modes: UI.modesScreen, tour: UI.tourScreen, map: () => UI.openMap(false), pause: UI.togglePause, settings: () => UI.settingsScreen(() => UI.modesScreen()), help: () => UI.helpScreen(() => UI.modesScreen()) }[name]; if (f) f(); },
   // v5: settings + simulated tilt for tests
-  settings: SET, Settings, Tilt,
+  settings: SET, Settings, Tilt, IN, DUO,
   _dbg: { buildRails, buildWalls, buildTunnels, tunnelAt, launch, get railCand() { return railCand; } },
   setTilt(gammaDeg) { // number: turn tilt on (if needed) and feed that gamma; null: stop simulating
     if (gammaDeg == null) { Tilt.setSim(null); return null; }
