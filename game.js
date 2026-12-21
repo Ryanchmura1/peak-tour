@@ -450,12 +450,24 @@ const Tilt = (() => {
     const g = +e.gamma || 0, b = +e.beta || 0, a = screenAngle();
     // left/right tilt relative to the screen as the player holds it
     T.raw = a === 90 ? b : a === 270 ? -b : a === 180 ? -g : g;
+    const now = performance.now();
+    if (T.got && T.sim == null) T.val = euro(T.raw, Math.max(0.001, (now - (T.lastEvt || now - 16)) / 1000));
     if (!T.got) {
-      T.got = true; T.val = T.raw; T.status = ''; T.pending = false; clearTimeout(T.watch);
+      T.got = true; T.val = T.raw; eu.x = T.raw; eu.dx = 0; T.status = ''; T.pending = false; clearTimeout(T.watch);
       if (T.needCal) { T.needCal = false; if (Math.abs(T.raw) < 30) SET.neutral = T.raw; SET.cal = true; persist(); }
       if (T.onOk) { const f = T.onOk; T.onOk = null; try { f(); } catch (er) { } }
     }
     T.lastEvt = performance.now();
+  }
+  // v7 low-lag filter: a one-euro filter (Casiez et al.). Holding still it smooths hand tremor (~2.5 Hz cut-off);
+  // as soon as the phone moves the cut-off opens right up, so a real tilt lands in 1-2 frames.
+  const eu = { x: 0, dx: 0, minCut: 2.5, beta: 0.6, dCut: 2 };
+  const alpha = (cut, dt) => { const tau = 1 / (2 * PI * cut); return 1 / (1 + tau / dt); };
+  function euro(x, dt) {
+    const dx = (x - eu.x) / dt;
+    eu.dx += (dx - eu.dx) * alpha(eu.dCut, dt);
+    eu.x += (x - eu.x) * alpha(eu.minCut + eu.beta * Math.abs(eu.dx), dt);
+    return eu.x;
   }
   function listen() { if (T.listening) return; T.listening = true; window.addEventListener('deviceorientation', onEvt, true); }
   function unlisten() { if (!T.listening) return; T.listening = false; window.removeEventListener('deviceorientation', onEvt, true); }
@@ -486,7 +498,7 @@ const Tilt = (() => {
   };
   T.disable = () => { T.on = false; T.pending = false; T.status = ''; unlisten(); clearTimeout(T.watch); T.steer = 0; T.got = T.sim != null; };
   T.calibrate = () => { SET.neutral = T.sim != null ? T.sim : T.val; SET.cal = true; persist(); };
-  T.setSim = g => { if (g == null) { T.sim = null; T.got = false; return; } T.sim = +g || 0; T.got = true; T.lastEvt = performance.now(); if (T.needCal) { T.needCal = false; SET.neutral = 0; persist(); } };
+  T.setSim = g => { if (g == null) { T.sim = null; T.got = false; return; } if (T.sim == null) { eu.x = T.val = +g || 0; eu.dx = 0; } T.sim = +g || 0; T.got = true; T.lastEvt = performance.now(); if (T.needCal) { T.needCal = false; SET.neutral = 0; persist(); } };
   // the phone is really steering (sensor data is flowing)
   Object.defineProperty(T, 'active', { get: () => T.on && T.got });
   T.note = () => {
@@ -500,13 +512,13 @@ const Tilt = (() => {
   };
   T.update = dt => {
     if (!T.active) { T.steer = 0; return 0; }
-    const raw = T.sim != null ? T.sim : T.raw;
-    T.val = damp(T.val, raw, 16, dt);
+    // the newest sample, already filtered as it arrived (sim: filter once per frame). No second smoothing stage.
+    if (T.sim != null) T.val = euro(T.sim, Math.max(0.001, dt));
     let d = T.val - SET.neutral; if (d > 180) d -= 360; if (d < -180) d += 360;
-    const dz = 2.5, full = 24 / SET.sens; // degrees for full lock
+    const dz = 1.5, full = 24 / SET.sens; // degrees: small deadzone, full lock at 24 deg (sensitivity scales it)
     const ad = Math.max(0, Math.abs(d) - dz);
-    let v = clamp(ad / (full - dz), 0, 1); v = v * (0.55 + 0.45 * v); // soft centre, quick at the edges
-    T.steer = damp(T.steer, Math.sign(d) * v, 14, dt);
+    let v = clamp(ad / (full - dz), 0, 1); v = v * (0.6 + 0.4 * v); // slightly progressive: small tilts stay precise
+    T.steer = Math.sign(d) * v;
     return T.steer;
   };
   return T;
@@ -606,12 +618,12 @@ const SPRAY = ['snow', 'snow', 'snow', 'dirt', 'dirt', 'dirt', 'snow'];
 const SURF_NAME = ['Snow', 'Powder', 'Ice', 'Dirt', 'Road', 'Boards', 'Groomed'];
 // per ride kind handling. mu = rolling friction, grip = edge hold, turn = rate [slow, fast], edge = how fast you swap edges
 const KIND = {
-  board: { mu: [0.030, 0.052, 0.010, 0.10, 0.075, 0.035, 0.020], grip: [9, 7, 3.2, 8, 9, 9, 10.5], turn: [2.6, 1.45], edge: 10, iceTurn: 0.85,
+  board: { mu: [0.030, 0.052, 0.010, 0.10, 0.075, 0.035, 0.020], grip: [9, 7, 3.2, 8, 9, 9, 10.5], turn: [2.6, 1.45], edge: 10, tiltEdge: 48, iceTurn: 0.85,
     cd: 0.0043, tuck: 0.0024, pop: 1, spin: 12.5, flip: 8.6, period: PI, carveCost: 0.5, tip: 0.85, land: 1.3, spinPts: 1, powder: 1.1 },
-  ski: { mu: [0.028, 0.066, 0.007, 0.11, 0.08, 0.034, 0.013], grip: [11.5, 8, 5.5, 8, 9, 10, 13], turn: [3.0, 1.75], edge: 20, iceTurn: 0.97,
+  ski: { mu: [0.028, 0.066, 0.007, 0.11, 0.08, 0.034, 0.013], grip: [11.5, 8, 5.5, 8, 9, 10, 13], turn: [3.0, 1.75], edge: 20, tiltEdge: 60, iceTurn: 0.97,
     cd: 0.0042, tuck: 0.0021, pop: 0.92, spin: 10.6, flip: 8.2, period: PI, carveCost: 0.32, tip: 0.95, land: 1.2, spinPts: 1.05, powder: 1 },
-  sled: { mu: [0.024, 0.078, 0.008, 0.13, 0.09, 0.03, 0.015], grip: [6, 5, 2.2, 6, 6, 6, 7], turn: [1.55, 0.92], edge: 5, iceTurn: 0.8,
-    cd: 0.0036, tuck: 0.0029, pop: 0.6, spin: 8.2, flip: 0, period: TAU, carveCost: 1.3, tip: 0.75, land: 1.0, spinPts: 1.6, powder: 1 },
+  sled: { mu: [0.024, 0.078, 0.008, 0.13, 0.09, 0.03, 0.015], grip: [6, 5, 2.2, 6, 6, 6, 7], turn: [1.55, 0.92], edge: 5, tiltEdge: 22, iceTurn: 0.8,
+    cd: 0.0036, tuck: 0.0029, pop: 0.6, spin: 8.2, flip: 0, period: PI, carveCost: 1.3, tip: 0.75, land: 1.0, spinPts: 1.6, powder: 1 },
 };
 const GRABS = {
   board: ['Indy', 'Melon', 'Method', 'Stalefish'],
@@ -627,7 +639,11 @@ const P = {
   combo: { pts: 0, mult: 0, n: 0, t: 0, last: '' }, score: 0, sessionBest: 0, yawVis: 0, carve: 0, surface: 0, assist: 0, steerF: 0,
   popCD: 0, speed: 0, smackCD: 0, above: 0, kick: 0, kickT: -9, slowmoDone: false, apexDone: false, compress: 0, landFlash: 0, lastQuality: -1, jumps: 0, rings: 0, trickLog: [], ground: 0, pre: 0, wobble: 0,
   poleSide: 0, poleT: 0, poleCD: 0, poleL: 0, poleR: 0, lipVy: 0, takeoffY: 0, maxY: 0,
+  // v7 switch: sw = riding backwards (fakie/switch); swOff = the model's extra yaw (PI when switch, eases on a sled);
+  // swTake = stance at take-off; swT = time riding switch
+  sw: false, swOff: 0, swTake: false, swT: 0,
 };
+function clearSwitch() { P.sw = false; P.swOff = 0; P.swT = 0; P.swTake = false; }
 const _f = new V3(), _t = new V3(), _l = new V3(), _n2 = new V3(), _fall = new V3(), _q = new THREE.Quaternion(), _m4 = new THREE.Matrix4();
 const RP = { kind: 'board', k: KIND.board, spd: 1, trk: 1, air: 1 };
 function updateRideParams() {
@@ -645,7 +661,7 @@ function placePlayer(x, z, heading, speed) {
   _f.set(Math.sin(P.heading), 0, Math.cos(P.heading)); _f.addScaledVector(P.n, -_f.dot(P.n)).normalize();
   P.vel.copy(_f).multiplyScalar(speed || 0);
   P.grounded = true; P.state = 'ride'; P.grind = null; P.airT = 0; P.spin = P.flip = P.spinRate = P.flipRate = 0; P.grab = 0; P.wipeT = 0; P.boostT = 0;
-  P.invuln = 1; P.yawVis = 0; P.combo.pts = 0; P.combo.mult = 0; P.combo.n = 0; P.combo.t = 0; P.carve = 0; P.popCD = 0.3; P.steerF = 0; P.poleT = 0; P.poleSide = 0;
+  P.invuln = 1; P.yawVis = 0; clearSwitch(); P.combo.pts = 0; P.combo.mult = 0; P.combo.n = 0; P.combo.t = 0; P.carve = 0; P.popCD = 0.3; P.steerF = 0; P.poleT = 0; P.poleSide = 0;
   cam.reset = true;
 }
 function forwardOf(out) { out.set(Math.sin(P.heading), 0, Math.cos(P.heading)); return out; }
@@ -780,6 +796,9 @@ function launch() {
   P.kick = 0; P.mega = null; P.slowmoDone = false; P.apexDone = false;
   P.grounded = false; P.airT = 0; P.spin = 0; P.flip = 0; P.spinRate = 0; P.flipRate = 0; P.grabT = 0; P.grabNames.length = 0; P.grabbing = false;
   P.maxAbove = 0; IN.sx = IN.x; IN.sy = IN.y; P.airPress = !ctl.hold; P.popped = false; P.poleT = 0;
+  // v7: fold any visual yaw left over (landing residual, a sled half way round) into the air spin; stance = nearest 180
+  const yo = wrapPi(P.swOff + P.yawVis), back = Math.abs(yo) > PI / 2;
+  P.sw = back; P.swOff = back ? PI : 0; P.spin = wrapPi(yo - P.swOff); P.yawVis = 0; P.swTake = P.sw;
 }
 function stepPlayer(dt) {
   if (P.popCD > 0) P.popCD -= dt;
@@ -848,7 +867,7 @@ function stepGround(dt) {
   }
   // steering (skis swap edges fast, the sled is slow to change direction)
   const steerIn = clamp(ctl.steer + P.assist, -1, 1);
-  P.steerF = damp(P.steerF, steerIn, K.edge, dt);
+  P.steerF = damp(P.steerF, steerIn, Tilt.active ? K.tiltEdge : K.edge, dt); // v7: the phone is already a smooth analogue input, so tilt gets a near-instant edge
   const st = P.steerF;
   const tr = lerp(K.turn[0], K.turn[1], clamp(spd / 40, 0, 1)) * (sf === 2 ? K.iceTurn : 1);
   P.heading -= st * tr * dt;
@@ -924,7 +943,7 @@ function stepAir(dt) {
   const tGround = P.above / Math.max(1.5, -P.vel.y); // rough time to touchdown
   const ax = Math.abs(ctl.ax) > 0.16 ? ctl.ax : 0, ay = K.flip > 0 && Math.abs(ctl.ay) > 0.22 ? ctl.ay : 0;
   const period = K.period;
-  const snap = P.vel.y < 0 && tGround < 0.45 ? 11 : 7; // forgiving: auto-finish rotations just before touchdown
+  const snap = P.vel.y < 0 && tGround < 0.45 ? 11 : 7; // forgiving: settle on the NEAREST half turn (forwards or switch), never forces forwards
   if (ax) P.spinRate = damp(P.spinRate, -ax * K.spin * trk, 9, dt);
   else { const tgt = Math.round(P.spin / period) * period; P.spinRate = damp(P.spinRate, (tgt - P.spin) * snap, 12, dt); }
   if (ay) P.flipRate = damp(P.flipRate, -ay * K.flip * trk, 9, dt);
@@ -966,21 +985,26 @@ function land(h) {
   const tol = P.airT < 1.2 ? 0.25 : 0; // short hops: extra forgiving
   const bad = Math.abs(remS) > K.land + tol || Math.abs(remF) > 1.25 + tol || (P.grab > 0.8 && P.airT > 0.6 && impact > 0.75);
   P.grounded = true;
-  if (bad && P.invuln <= 0) { P.spin = P.flip = 0; P.wipeWhy = 'land'; wipeout(); return; }
+  if (bad && P.invuln <= 0) { P.spin = P.flip = 0; clearSwitch(); P.wipeWhy = 'land'; wipeout(); return; }
   const q = impact < 0.36 && Math.abs(remS) < 0.5 && Math.abs(remF) < 0.55 && P.grab < 0.5 ? 0 : impact < 0.66 ? 1 : 2;
   P.vel.addScaledVector(n, -vn);
   let ts = P.vel.length();
   ts = q === 0 ? ts * 1.03 + Math.max(0, -vn) * 0.2 : q === 1 ? ts * 0.98 : ts * 0.82;
   if (ts > 0.1) P.vel.setLength(Math.min(ts, VBOOST));
   if (ts > 2) P.heading = Math.atan2(P.vel.x, P.vel.z);
-  const sw = period === PI && (Math.round(tgt / PI) % 2 !== 0);
-  P.yawVis = remS + (sw ? PI : 0);
+  // v7: lock to the nearest 180 and KEEP it. An odd number of half turns flips your stance: land a 180 and you ride
+  // switch (model turned round, steering unchanged) until another odd spin brings you back.
+  const odd = Math.round(Math.abs(tgt) / PI) % 2 === 1;
+  if (odd) P.sw = !P.sw;
+  P.swOff = P.sw ? PI : 0; P.swT = 0;
+  const fakie = odd && P.sw;
+  P.yawVis = remS; // only the small residual eases out
   P.spin = 0; P.flip = 0; P.spinRate = 0; P.flipRate = 0; P.compress = 1; P.lastQuality = q; P.landFlash = 1;
   Sound.sfx.land(q);
   FX.puffBurst(P.pos, SPRAY[W.surface(P.pos.x, P.pos.z)], q === 2 ? 14 : 8);
   if (q === 2) FX.shake(0.35);
   P.jumps++;
-  scoreJump(halves, flips, Math.sign(P.flip || remF) || 1, q, sw, impact);
+  scoreJump(halves, flips, Math.sign(P.flip || remF) || 1, q, P.swTake, impact, fakie);
   Events.onLand(q);
 }
 function trickName(halves, flips, flipDir) {
@@ -993,7 +1017,7 @@ function trickName(halves, flips, flipDir) {
   } else if (halves > 0) s = kind === 'sled' ? deg + ' Spinner' : String(deg);
   return s;
 }
-function scoreJump(halves, flips, flipDir, q, sw, impact) {
+function scoreJump(halves, flips, flipDir, q, sw, impact, fakie) {
   let pts = 0;
   pts += SPIN_PTS[Math.min(halves, SPIN_PTS.length - 1)] * RP.k.spinPts;
   pts += flips * 650 + Math.max(0, flips - 1) * 450;
@@ -1003,7 +1027,8 @@ function scoreJump(halves, flips, flipDir, q, sw, impact) {
   let name = trickName(halves, flips, flipDir);
   if (grabbed) { const gn = [...new Set(P.grabNames)].slice(0, 2).join(' '); name = (name ? name + ' ' : '') + (P.grabT > 1.1 && RP.kind !== 'sled' ? 'Tweaked ' : '') + gn; }
   if (!name && P.airT > 1.3) name = P.airT > 2.2 ? 'Huge Air' : 'Big Air';
-  if (sw && name) name = 'Switch ' + name;
+  if (sw && name) { name = 'Switch ' + name; pts *= 1.2; } // taken off switch: harder, +20 %
+  if (fakie && name) { name += RP.kind === 'board' ? ' to Fakie' : RP.kind === 'ski' ? ' to Switch' : ' Backwards'; pts += 120; }
   if (P.maxAbove > 5) pts += (P.maxAbove - 5) * 40;
   const bigAir = Events.cur && Events.cur.type === 'bigair' && Events.phase === 'run';
   pts = Math.round(pts * [1.25, 1, 0.6][q] * (bigAir ? 2 : 1) / 10) * 10;
@@ -1053,7 +1078,7 @@ function stepWipe(dt) {
     const sp = P.vel.length(); _fall.set(n.x, 0, n.z);
     P.heading = sp > 3 ? Math.atan2(P.vel.x, P.vel.z) : (_fall.lengthSq() > 0.001 ? Math.atan2(_fall.x, _fall.z) : P.heading);
     forwardOf(_f); _f.addScaledVector(n, -_f.dot(n)).normalize(); P.vel.copy(_f).multiplyScalar(Math.max(sp, 12));
-    P.invuln = 1.3; P.yawVis = 0;
+    P.invuln = 1.3; P.yawVis = 0; clearSwitch();
   }
 }
 function tryGrind() {
@@ -1067,7 +1092,7 @@ function tryGrind() {
     const along = v.dot(r.dir); if (Math.abs(along) < 0.5 * sp) continue;
     if (!P.grounded && v.y > 2.5) continue;
     P.grind = r; P.gt = t; P.gdir = Math.sign(along); P.gs = Math.max(8, Math.abs(along) * 0.95 + 1); P.grindT = 0;
-    if (!P.grounded) { const per = RP.k.period; P.spin = Math.round(P.spin / per) * per; }
+    if (!P.grounded) { const per = RP.k.period; P.spin = Math.round(P.spin / per) * per; if (Math.round(Math.abs(P.spin) / PI) % 2 === 1) P.sw = !P.sw; P.swOff = P.sw ? PI : 0; }
     P.grounded = false; P.flip = 0; P.yawVis = 0; P.spin = 0;
     Sound.sfx.land(1);
     return true;
@@ -1088,7 +1113,8 @@ function stepGrind(dt) {
   if (off || jump) {
     P.grind = null;
     const pts = Math.round((140 + P.grindT * 300) / 10) * 10;
-    const nm = RP.kind === 'sled' ? 'Rail Ride' : RP.kind === 'ski' ? (P.grindT > 1.2 ? 'Long Rail Slide' : 'Rail Slide') : (P.grindT > 1.2 ? 'Boardslide' : '50-50 Grind');
+    let nm = RP.kind === 'sled' ? 'Rail Ride' : RP.kind === 'ski' ? (P.grindT > 1.2 ? 'Long Rail Slide' : 'Rail Slide') : (P.grindT > 1.2 ? 'Boardslide' : '50-50 Grind');
+    if (P.sw) nm = 'Switch ' + nm;
     addCombo(nm, pts); UI.trick(nm, '+' + pts, 1, 1); P.boost = clamp(P.boost + 0.05 + P.grindT * 0.04, 0, 1);
     Events.onTrick(pts, nm, 0);
     P.leaveWhy = 'grind'; launch(); P.vel.y += jump ? 5.5 : 1.2;
@@ -1250,12 +1276,18 @@ function updatePlayerVisual(dt) {
   if (!playerRider) return;
   const upT = P.grounded || P.grind ? P.n : _ey;
   if (P.grind) P.up.lerp(_ey, 1 - Math.exp(-10 * dt)); else P.up.lerp(upT, 1 - Math.exp(-(P.grounded ? 14 : 3) * dt));
-  P.yawVis = damp(P.yawVis, 0, P.grounded ? 9 : 0, dt);
+  P.yawVis = damp(P.yawVis, 0, P.grounded || P.grind ? 9 : 0, dt);
   const sp = P.vel.length();
-  const lean = P.grounded && P.state === 'ride' ? clamp(P.steerF, -1, 1) * clamp(sp / 18, 0.2, 1) : 0;
+  // v7 switch: board/skis stay switch. A sled can't really ride backwards: after a moment it slowly swings round.
+  if (P.sw && P.grounded && !P.grind && P.state === 'ride') {
+    P.swT += dt;
+    if (RP.kind === 'sled' && P.swT > 1.2) { P.swOff = damp(P.swOff, 0, 1.4, dt); if (P.swOff < 0.06) { P.swOff = 0; P.sw = false; } }
+  } else if (!P.sw && RP.kind === 'sled' && P.grounded) P.swOff = damp(P.swOff, 0, 6, dt);
+  const face = Math.cos(P.swOff); // lean mirrors when the model faces backwards
+  const lean = P.grounded && P.state === 'ride' ? clamp(P.steerF, -1, 1) * clamp(sp / 18, 0.2, 1) * face : 0;
   const roll = -lean * 0.42 + (P.grind ? Math.sin(G.sim * 9) * 0.05 : 0);
   const wipeSpin = P.state === 'wipe' ? (1.15 - P.wipeT) * 9 : 0;
-  orientRider(playerRider.root, P.pos, P.up, P.heading, P.spin + P.yawVis + wipeSpin, P.state === 'wipe' ? 0 : P.flip, roll);
+  orientRider(playerRider.root, P.pos, P.up, P.heading, P.spin + P.yawVis + P.swOff + wipeSpin, P.state === 'wipe' ? 0 : P.flip, roll);
   pose.crouch = clamp((ctl.hold ? 0.55 + Math.min(ctl.holdTime, 0.6) * 0.5 : 0.15) + P.compress * 0.5, 0, 1);
   pose.lean = lean; pose.grab = P.grab; pose.grabStyle = P.grabStyle;
   pose.flail = !P.grounded && !P.grind && P.airT > 0.5 && P.grab < 0.2 && Math.abs(P.spinRate) < 1 && Math.abs(P.flipRate) < 1 ? clamp((P.airT - 0.5) * 1.5, 0, 0.7) : 0;
@@ -2475,7 +2507,7 @@ function setPreview() {
   Game.prepareRide();
   const sp = W.spawns[0];
   const x = sp.x, z = sp.z;
-  P.pos.set(x, W.height(x, z), z); P.vel.set(0, 0, 0); P.grounded = true; P.state = 'ride'; P.heading = sp.heading || 0; P.spin = P.flip = 0; P.yawVis = 0; P.grab = 0; P.airT = 0;
+  P.pos.set(x, W.height(x, z), z); P.vel.set(0, 0, 0); P.grounded = true; P.state = 'ride'; P.heading = sp.heading || 0; P.spin = P.flip = 0; P.yawVis = 0; clearSwitch(); P.grab = 0; P.airT = 0;
   P.n.set(0, 1, 0); P.up.set(0, 1, 0);
   cam.mode = 'preview'; cam.target.copy(P.pos); cam.target.y += 1.1;
 }
@@ -2641,7 +2673,7 @@ window.__game = {
   },
   setNight(on) { Settings.setNight(on !== false); return SET.night; },
   finishEvent() { if (Events.cur && Events.phase === 'run') { const ev = Events.cur; if (ev.type === 'race' || ev.type === 'slalom') Events.finish({ time: G.sim - Events.t0 + Events.penalty }); else Events.finish({ score: ev.type === 'bigair' ? Math.max(Events.best, Events.attemptPts) : P.score }); } },
-  info() { return { state: G.state, mode: G.mode, ev: Events.cur && Events.cur.id, phase: Events.phase, x: +P.pos.x.toFixed(1), y: +P.pos.y.toFixed(1), z: +P.pos.z.toFixed(1), speed: +P.vel.length().toFixed(1), grounded: P.grounded, air: +P.airT.toFixed(2), ps: P.state, grind: !!P.grind, score: P.score, boost: +P.boost.toFixed(2), rank: Events.rank, combo: P.combo.n, above: +P.above.toFixed(1), maxAbove: +P.maxAbove.toFixed(1), tilt: Tilt.active, tiltPref: !!SET.tilt, tiltStatus: Tilt.status, steer: +ctl.steer.toFixed(2), slowmo: G.slowT > 0 }; },
+  info() { return { state: G.state, mode: G.mode, ev: Events.cur && Events.cur.id, phase: Events.phase, x: +P.pos.x.toFixed(1), y: +P.pos.y.toFixed(1), z: +P.pos.z.toFixed(1), speed: +P.vel.length().toFixed(1), grounded: P.grounded, air: +P.airT.toFixed(2), ps: P.state, grind: !!P.grind, score: P.score, boost: +P.boost.toFixed(2), rank: Events.rank, combo: P.combo.n, above: +P.above.toFixed(1), maxAbove: +P.maxAbove.toFixed(1), tilt: Tilt.active, tiltPref: !!SET.tilt, tiltStatus: Tilt.status, steer: +ctl.steer.toFixed(2), steerF: +P.steerF.toFixed(2), sw: P.sw, swOff: +P.swOff.toFixed(2), slowmo: G.slowT > 0 }; },
 };
 boot();
 })();

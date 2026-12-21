@@ -1391,11 +1391,13 @@ class PB {
     const n = g.attributes.position.count, arr = new Float32Array(n * 3);
     const j = 1 + (this.r() - 0.5) * this.jit * 2;
     if (fn) {
-      const p = g.attributes.position.array;
-      for (let i = 0; i < n; i += 3) {
-        const cx = (p[i * 3] + p[i * 3 + 3] + p[i * 3 + 6]) / 3, cy = (p[i * 3 + 1] + p[i * 3 + 4] + p[i * 3 + 7]) / 3, cz = (p[i * 3 + 2] + p[i * 3 + 5] + p[i * 3 + 8]) / 3;
-        const cc = col(c(cx, cy, cz, i / 3));
-        for (let k = 0; k < 3; k++) { arr[(i + k) * 3] = cc.r * j; arr[(i + k) * 3 + 1] = cc.g * j; arr[(i + k) * 3 + 2] = cc.b * j; }
+      const p = g.attributes.position.array, cm = this.cmode;
+      if (cm === 'vert') for (let i = 0; i < n; i++) { const cc = col(c(p[i * 3], p[i * 3 + 1], p[i * 3 + 2], i)); arr[i * 3] = cc.r * j; arr[i * 3 + 1] = cc.g * j; arr[i * 3 + 2] = cc.b * j; }
+      else for (let i = 0; i < n; i += cm === 'quad' ? 6 : 3) {
+        const m = cm === 'quad' && i + 6 <= n ? 6 : 3;
+        let cx = 0, cy = 0, cz = 0; for (let k = 0; k < m; k++) { cx += p[(i + k) * 3]; cy += p[(i + k) * 3 + 1]; cz += p[(i + k) * 3 + 2]; }
+        const cc = col(c(cx / m, cy / m, cz / m, i / 3));
+        for (let k = 0; k < m; k++) { arr[(i + k) * 3] = cc.r * j; arr[(i + k) * 3 + 1] = cc.g * j; arr[(i + k) * 3 + 2] = cc.b * j; }
       }
     } else {
       const cc = col(c);
@@ -2905,119 +2907,179 @@ function build(type, opts) {
   if (o.scale !== 1) g.scale.multiplyScalar(o.scale);
   return g;
 }
-/* ------------------------------------------------------------------ characters (v6: original resort riders, no clowns) */
-// Fields: face (cool|grin|fierce|smile|focus|wink), hair (long|buzz|buns|afro|pony|bob|mohawk|tufts|spikes), hat (beanie|capback|helmet|band|muffs),
-// goggles ('fore' on the forehead | 'on' over the eyes), shades, beard, jacket/jacket2 (colour block), plaid, pants/pants2, mitt, boot,
-// gear: [main, accent] colours for board / skis / sled. pref: the ride type that suits them (a hint; any rider can use any kind).
+/* ------------------------------------------------------------------ characters (v7: premium arcade roster, original designs) */
+// Data-driven riders. Each one has a signature palette used on outerwear AND on the board / ski / sled top sheet.
+// Pattern helpers return colour functions; torso fns get (u, v, w): u across (-1 left .. 1 right of the rider), v up (0 pelvis .. 1 neck),
+// w front/back (> 0 front). Limb fns get (t, x, z): t 0..1 along the limb (root -> end), x/z around it.
+// Top-sheet fns get (u, v): u across (-1..1), v along (-1 tail .. 1 nose).
+const _cc = (a, b, k) => col(a).clone().lerp(col(b), Math.max(0, Math.min(1, k)));
+const bright = (c, k) => col(c).clone().multiplyScalar(k);
+const camoAt = (x, y, z, sc, cols, seed) => {
+  const n = vnoise3(x * sc + seed, y * sc + 3.1, z * sc), m = vnoise3(x * sc * 2.3 + 7, y * sc * 2.3 + seed, z * sc * 2.3);
+  return n > 0.6 ? cols[1] : n < 0.38 ? cols[2] : m > 0.64 ? cols[3] || cols[0] : cols[0];
+};
+const plaidAt = (a, b, s, c1, c2, c3) => { const ia = Math.floor(a / s + 100) % 2, ib = Math.floor(b / s + 100) % 2; return ia && ib ? c2 : ia || ib ? c3 : c1; };
+const tartanAt = (a, b, s, base, dark, line) => { const fa = ((a / s) % 1 + 1) % 1, fb = ((b / s) % 1 + 1) % 1;
+  if (Math.abs(fa - 0.5) < 0.05 || Math.abs(fb - 0.5) < 0.05) return line;
+  return (fa < 0.3) !== (fb < 0.3) ? dark : (fa < 0.3 && fb < 0.3 ? col(dark).clone().multiplyScalar(0.6) : base); };
+const chevAt = (u, v, c, w, k) => { const d = v - c + Math.abs(u) * k; return d > 0 && d < w; };
+
 const CHARS = [
-  { name: 'Nova Reyes', blurb: 'Big-mountain freerider. Smooth lines, loud jacket, louder landings.', stats: { speed: 3, tricks: 4, air: 3 }, pref: 'board',
-    skin: '#E9B48A', face: 'cool', hair: 'long', hairC: '#2B1A2A', hat: 'beanie', hatC: PAL.purple, pom: PAL.lime, goggles: 'fore', lens: '#FF8A1E',
-    jacket: PAL.purple, jacket2: PAL.lime, pants: '#26306E', pants2: PAL.lime, mitt: PAL.lime, boot: PAL.ink,
-    head: [1.0, 1.05, 1], build: [1.0, 1.0], gear: [PAL.purple, PAL.lime] },
-  { name: 'Dex Okafor', blurb: 'Park rat in a backwards cap. Has never once taken the stairs.', stats: { speed: 3, tricks: 5, air: 3 }, pref: 'board',
-    skin: PAL.skin3, face: 'grin', hair: 'buzz', hairC: '#1C1414', hat: 'capback', hatC: PAL.red, shades: '#2FD3FF',
-    jacket: PAL.orange, jacket2: PAL.white, pants: '#5E6B34', pants2: '#46512A', mitt: PAL.ink, boot: PAL.white,
-    head: [1.02, 1.0, 1], build: [1.08, 1.0], gear: [PAL.orange, PAL.ink] },
-  { name: 'Mika Sato', blurb: 'Ex-slalom racer turned trick machine. Counts rotations in her sleep.', stats: { speed: 4, tricks: 4, air: 3 }, pref: 'ski',
-    skin: '#F3D2B3', face: 'smile', hair: 'buns', hairC: '#1E1A2E', hat: 'band', hatC: PAL.teal, goggles: 'fore', lens: '#8F7BFF',
-    jacket: PAL.teal, jacket2: PAL.white, pants: PAL.white, pants2: PAL.teal, mitt: PAL.white, boot: PAL.teal,
-    head: [1.0, 1.02, 1], build: [0.94, 1.0], size: 0.96, gear: [PAL.teal, PAL.white] },
-  { name: 'Rook Vance', blurb: 'Downhill racer. Skin-tight suit, ice-cold stare, zero small talk.', stats: { speed: 5, tricks: 2, air: 3 }, pref: 'ski',
-    skin: PAL.skin2, face: 'focus', hat: 'helmet', hatC: PAL.red, goggles: 'on', lens: '#FFB43A',
-    jacket: PAL.red, jacket2: PAL.white, race: true, pants: PAL.red, pants2: PAL.white, mitt: PAL.ink, boot: PAL.red,
-    head: [1.0, 1.0, 1], build: [0.96, 1.05], gear: [PAL.red, PAL.white] },
-  { name: 'Juno Blaze', blurb: 'Showboat. Lands everything and celebrates twice as hard.', stats: { speed: 3, tricks: 5, air: 4 }, pref: 'board',
-    skin: '#C68B62', face: 'wink', hair: 'afro', hairC: '#3A1E1A', hat: 'band', hatC: PAL.yellow,
-    jacket: PAL.neon, jacket2: PAL.yellow, pants: PAL.yellow, pants2: PAL.neon, mitt: PAL.white, boot: PAL.white,
-    head: [1.0, 1.0, 1], build: [0.98, 1.02], gear: [PAL.neon, PAL.yellow] },
-  { name: 'Tank Halvorsen', blurb: 'Sled legend. Built like a fridge, steers like one too.', stats: { speed: 5, tricks: 1, air: 4 }, pref: 'sled',
-    skin: '#F0B99A', face: 'grin', hair: 'tufts', hairC: '#C2562A', beard: '#C2562A', hat: 'beanie', hatC: PAL.orange,
-    jacket: PAL.red, jacket2: PAL.ink, plaid: true, pants: '#7A5A3A', pants2: '#5B4029', mitt: '#7A5A3A', boot: PAL.cocoa,
-    head: [1.08, 1.0, 1.02], build: [1.32, 1.0], size: 1.05, gear: [PAL.yellow, PAL.ink] },
-  { name: 'Pixie Quinn', blurb: 'Featherweight. Spends more time in the air than on the snow.', stats: { speed: 2, tricks: 4, air: 5 }, pref: 'board',
-    skin: '#F6D7C3', face: 'smile', hair: 'bob', hairC: '#FF6FAE', hat: 'muffs', hatC: PAL.white,
-    jacket: PAL.mint, jacket2: PAL.lilac, pants: PAL.lilac, pants2: PAL.mint, mitt: PAL.lilac, boot: PAL.white,
-    head: [1.0, 1.04, 1], build: [0.9, 0.92], size: 0.9, gear: [PAL.lilac, PAL.mint] },
-  { name: 'Ozzy Marlow', blurb: 'Street punk. Grinds anything with an edge, including your patience.', stats: { speed: 4, tricks: 4, air: 2 }, pref: 'board',
-    skin: '#E8C09A', face: 'fierce', hair: 'mohawk', hairC: PAL.lime, shades: '#FF3FA4',
-    jacket: '#2A2733', jacket2: PAL.red, tape: true, pants: PAL.cherry, pants2: PAL.ink, mitt: PAL.ink, boot: PAL.ink,
-    head: [0.98, 1.06, 1], build: [0.98, 1.04], gear: [PAL.ink, PAL.red] },
-  { name: 'Sierra Frost', blurb: 'Backcountry ghost. Silent, fast, and gone before you see her.', stats: { speed: 4, tricks: 3, air: 4 }, pref: 'ski',
-    skin: '#F2D5C4', face: 'cool', hair: 'pony', hairC: '#F3D36E', browC: '#B88A3A', hat: 'band', hatC: PAL.ice2,
-    jacket: '#EAF2FF', jacket2: PAL.ice2, pants: '#2F6FB8', pants2: PAL.ice1, mitt: PAL.ice2, boot: PAL.white,
-    head: [1.0, 1.04, 1], build: [0.95, 1.02], gear: [PAL.white, PAL.ice2] },
+  { // 0 — big-mountain freerider. Slouch beanie, flowing hair with magenta tips, gradient shell with a lime chevron.
+    name: 'Nova Reyes', blurb: 'Big-mountain freerider. Smooth lines, loud jacket, louder landings.', stats: { speed: 3, tricks: 4, air: 3 }, pref: 'board',
+    skin: '#D9A27C', eyeC: '#4A2A1A', face: 'smirk', hair: 'long', hairC: '#1E1428', hairTip: '#D0349A', hat: 'slouch', hatC: '#4B32B8', hatC2: '#B6E43A',
+    goggles: 'fore', lens: ['#FFD23A', '#FF3F8E'], frameC: '#1B1726',
+    jacket: '#5A3FD6', jacket2: '#B6E43A', pants: '#1F1B2E', pants2: '#B6E43A', mitt: '#B6E43A', boot: '#1F1B2E', zipC: '#B6E43A',
+    build: [1.0, 1.0], fit: 1.08, gear: ['#5A3FD6', '#B6E43A', '#D0349A'],
+    sleeve: t => (t > 0.93 ? '#B6E43A' : Math.abs(t - 0.28) < 0.04 ? '#B6E43A' : _cc('#D0349A', '#3E2BA8', t)),
+    pant: (t, up) => (!up && t > 0.86 ? '#B6E43A' : !up && t < 0.12 ? '#2E2944' : '#1F1B2E'),
+  },
+  { // 1 — park rat. Camo bucket hat + headphones, orange hoodie under a black puffer vest, camo cargo pants.
+    name: 'Dex Okafor', blurb: 'Park rat in a camo bucket hat. Has never once taken the stairs.', stats: { speed: 3, tricks: 5, air: 3 }, pref: 'board',
+    skin: '#6E4128', eyeC: '#24140C', face: 'grin', hair: 'buzz', hairC: '#140E0C', hat: 'bucket', phones: '#FF7A1A',
+    jacket: '#FF7A1A', jacket2: '#18161F', pants: '#5B6634', pants2: '#18161F', mitt: '#18161F', boot: '#F4F1EA', zipC: '#FF7A1A',
+    build: [1.08, 1.0], fit: 1.12, hood: true, gear: ['#FF7A1A', '#18161F', '#5B6634'],
+    camo: ['#5B6634', '#2C3220', '#A89A6A', '#18161F'],
+    sleeve: t => (t > 0.9 ? '#18161F' : t > 0.85 ? '#F4F1EA' : '#FF7A1A'),
+    pant: (t, up, x, y, z) => (!up && t > 0.88 ? '#18161F' : camoAt(x, y, z, 9, ['#5B6634', '#2C3220', '#A89A6A', '#3E4626'], 1)),
+  },
+  { // 2 — ex-slalom racer. Twin high buns, violet goggles up, white race-cut jacket with a teal sash, teal bib pants.
+    name: 'Mika Sato', blurb: 'Ex-slalom racer turned trick machine. Counts rotations in her sleep.', stats: { speed: 4, tricks: 4, air: 3 }, pref: 'ski',
+    skin: '#F0CDB0', eyeC: '#2A1E2E', face: 'smile', hair: 'buns', hairC: '#151526', hairTie: '#12B3A8', hat: 'band', hatC: '#12B3A8',
+    goggles: 'fore', lens: ['#C9A8FF', '#4E3BFF'], frameC: '#FFFFFF',
+    jacket: '#F6F7FB', jacket2: '#12B3A8', pants: '#12B3A8', pants2: '#F6F7FB', mitt: '#F6F7FB', boot: '#12B3A8', zipC: '#12B3A8',
+    build: [0.94, 1.0], size: 0.96, fit: 1.0, collar: 'high', gear: ['#12B3A8', '#F6F7FB', '#6B4BFF'],
+    sleeve: t => (t > 0.92 ? '#12B3A8' : Math.abs(t - 0.5) < 0.05 ? '#6B4BFF' : '#F6F7FB'),
+    pant: (t, up) => (!up && t > 0.84 ? '#F6F7FB' : !up && Math.abs(t - 0.25) < 0.06 ? '#0E8C84' : '#12B3A8'),
+  },
+  { // 3 — downhill racer. Aero helmet with chin bar, gold mirror goggles, red race suit with white chevrons, shin guards.
+    name: 'Rook Vance', blurb: 'Downhill racer. Skin-tight suit, ice-cold stare, zero small talk.', stats: { speed: 5, tricks: 2, air: 3 }, pref: 'ski',
+    skin: '#B87A52', eyeC: '#20140E', face: 'focus', hat: 'aero', hatC: '#E0262A', hatC2: '#F6F7FB',
+    goggles: 'on', lens: ['#FFE27A', '#FF7A1A'], frameC: '#141218',
+    jacket: '#E0262A', jacket2: '#F6F7FB', pants: '#E0262A', pants2: '#141218', mitt: '#141218', boot: '#E0262A', zipC: '#141218',
+    build: [0.96, 1.04], fit: 0.78, race: true, collar: 'high', gear: ['#E0262A', '#F6F7FB', '#141218'],
+    sleeve: t => (t > 0.9 ? '#141218' : (t > 0.3 && t < 0.38) ? '#F6F7FB' : '#E0262A'),
+    pant: (t, up) => (!up && t > 0.15 && t < 0.75 ? '#F6F7FB' : up && t > 0.82 ? '#141218' : '#E0262A'),
+  },
+  { // 4 — showboat. Huge afro puff + headband, gold wrap shades, pink/yellow split jacket with a checker hem.
+    name: 'Juno Blaze', blurb: 'Showboat. Lands everything and celebrates twice as hard.', stats: { speed: 3, tricks: 5, air: 4 }, pref: 'board',
+    skin: '#A5683F', eyeC: '#24140C', face: 'wink', hair: 'afro', hairC: '#2A1612', hat: 'band', hatC: '#FFD12A',
+    goggles: 'shades', lens: ['#FFF07A', '#FF9A1E'], frameC: '#FFD12A',
+    jacket: '#FF3FA4', jacket2: '#FFD12A', pants: '#FF3FA4', pants2: '#FFD12A', mitt: '#F6F7FB', boot: '#F6F7FB', zipC: '#18161F',
+    build: [0.98, 1.02], fit: 1.12, hood: true, gear: ['#FF3FA4', '#FFD12A', '#18161F'],
+    sleeve: t => (t > 0.9 ? '#18161F' : t < 0.5 ? '#FFD12A' : '#FF3FA4'),
+    pant: (t, up) => (!up && Math.abs(t - 0.1) < 0.07 ? '#FFD12A' : !up && t > 0.86 ? '#FFD12A' : !up && t > 0.82 ? '#18161F' : '#E8308F'),
+  },
+  { // 5 — sled legend. Chunky. Fold-up beanie, ginger beard, buffalo-plaid flannel under canvas bib overalls.
+    name: 'Tank Halvorsen', blurb: 'Sled legend. Built like a fridge, steers like one too.', stats: { speed: 5, tricks: 1, air: 4 }, pref: 'sled',
+    skin: '#E8B194', eyeC: '#2E5A7A', face: 'grin', hair: 'tufts', hairC: '#B8502A', beard: '#B8502A', hat: 'beanie', hatC: '#FF7A1A',
+    jacket: '#C8241F', jacket2: '#18161F', pants: '#8A6A44', pants2: '#5E472C', mitt: '#A4773E', boot: '#4A321E', zipC: '#C9D2E6',
+    build: [1.3, 0.98], head: [1.08, 1.0, 1.04], size: 1.05, fit: 1.15, bib: '#8A6A44', gear: ['#FFC21A', '#18161F', '#C8241F'],
+    sleeve: (t, x, y, z) => (t > 0.92 ? '#A4773E' : plaidAt(Math.atan2(x, z) * 0.06, t * 0.6, 0.06, '#C8241F', '#18161F', '#6E1512')),
+    pant: (t, up) => (!up && t > 0.86 ? '#5E472C' : up && Math.abs(t - 0.45) < 0.12 ? '#7A5C3A' : '#8A6A44'),
+  },
+  { // 6 — featherweight. Hood up with pink bangs, oversized mint anorak with a lilac kangaroo pocket and a star.
+    name: 'Pixie Quinn', blurb: 'Featherweight. Spends more time in the air than on the snow.', stats: { speed: 2, tricks: 4, air: 5 }, pref: 'board',
+    skin: '#F6D7C3', eyeC: '#3A6A5A', face: 'smile', hair: 'bob', hairC: '#FF5FA8', hat: 'hood', hatC: '#A08CF0', hatC2: '#7FE0BC',
+    jacket: '#7FE0BC', jacket2: '#A08CF0', pants: '#A08CF0', pants2: '#7FE0BC', mitt: '#A08CF0', boot: '#F6F7FB', zipC: '#A08CF0',
+    build: [0.92, 0.94], size: 0.9, fit: 1.18, gear: ['#7FE0BC', '#A08CF0', '#FF5FA8'],
+    sleeve: t => (t > 0.9 ? '#A08CF0' : Math.abs(t - 0.62) < 0.05 ? '#FF5FA8' : '#7FE0BC'),
+    pant: (t, up) => (!up && t > 0.86 ? '#7FE0BC' : '#A08CF0'),
+  },
+  { // 7 — street punk. Tall lime mohawk, red bandana mask, studded black jacket with a red tape X, tartan pants.
+    name: 'Ozzy Marlow', blurb: 'Street punk. Grinds anything with an edge, including your patience.', stats: { speed: 4, tricks: 4, air: 2 }, pref: 'board',
+    skin: '#E2B48E', eyeC: '#3A5A2A', face: 'fierce', hair: 'mohawk', hairC: '#A6F23A', mask: 'bandana', maskC: '#D0242C',
+    jacket: '#25222E', jacket2: '#D0242C', pants: '#B01E2A', pants2: '#18161F', mitt: '#18161F', boot: '#18161F', zipC: '#C9D2E6',
+    build: [0.98, 1.04], fit: 1.04, studs: true, gear: ['#18161F', '#D0242C', '#A6F23A'],
+    sleeve: t => (t > 0.9 ? '#D0242C' : '#25222E'),
+    pant: (t, up, x, y, z) => (!up && t > 0.9 ? '#18161F' : tartanAt(Math.atan2(x, z) * 0.06, y, 0.075, '#B01E2A', '#18161F', '#E8B020')),
+  },
+  { // 8 — backcountry ghost. White helmet, ice mirror goggles, neck gaiter, long blonde braid, avalanche pack.
+    name: 'Sierra Frost', blurb: 'Backcountry ghost. Silent, fast, and gone before you see her.', stats: { speed: 4, tricks: 3, air: 4 }, pref: 'ski',
+    skin: '#F2D5C4', eyeC: '#3A6A9A', face: 'cool', hair: 'braid', hairC: '#F0CF6A', hat: 'helmet', hatC: '#F6F7FB', hatC2: '#52B6F0',
+    goggles: 'on', lens: ['#B6F0FF', '#2F6FE0'], frameC: '#1D2E6E',
+    jacket: '#F6F7FB', jacket2: '#52B6F0', pants: '#1D2E6E', pants2: '#52B6F0', mitt: '#52B6F0', boot: '#F6F7FB', zipC: '#1D2E6E',
+    build: [0.95, 1.03], fit: 1.04, pack: ['#1D2E6E', '#52B6F0'], gear: ['#F6F7FB', '#52B6F0', '#1D2E6E'],
+    sleeve: t => (t > 0.9 ? '#1D2E6E' : _cc('#F6F7FB', '#52B6F0', t * 1.2 - 0.1)),
+    pant: (t, up) => (!up && t > 0.86 ? '#52B6F0' : !up && Math.abs(t - 0.22) < 0.07 ? '#2D4490' : '#1D2E6E'),
+  },
 ];
 const PLAYER_COUNT = 3;
 
+/* ---------------- faces (canvas, 256 x 256 per expression: normal on top, shock below) */
 function drawFace(ctx, ch, oy, shock) {
   const cx = 128, cy = oy + 128, ink = PAL.ink;
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  // soft blush (small, not clownish)
-  ctx.fillStyle = PAL.cheek; ctx.globalAlpha = 0.45;
-  ctx.beginPath(); ctx.ellipse(cx - 62, cy + 18, 16, 9, 0, 0, TAU); ctx.ellipse(cx + 62, cy + 18, 16, 9, 0, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
-  const eye = (x, y, rx, ry, look, lid) => {           // white, coloured iris, pupil, highlight, optional heavy upper lid
-    ctx.fillStyle = PAL.white; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, TAU); ctx.fill();
-    ctx.fillStyle = ch.eyeC || '#3B2A22'; ctx.beginPath(); ctx.ellipse(x + (look || 0), y + 2, rx * 0.62, ry * 0.7, 0, 0, TAU); ctx.fill();
-    ctx.fillStyle = ink; ctx.beginPath(); ctx.ellipse(x + (look || 0), y + 2, rx * 0.32, ry * 0.38, 0, 0, TAU); ctx.fill();
-    ctx.fillStyle = PAL.white; ctx.beginPath(); ctx.arc(x + (look || 0) - rx * 0.25, y - ry * 0.25, rx * 0.2, 0, TAU); ctx.fill();
-    if (lid) { ctx.fillStyle = ch.skin; ctx.beginPath(); ctx.ellipse(x, y - ry * (1.0 - lid * 0.9), rx * 1.15, ry * 0.95, 0, 0, TAU); ctx.fill(); }
-    ctx.strokeStyle = ink; ctx.lineWidth = 5; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, PI * 1.05, PI * 1.95); ctx.stroke();
-    if (lid) { ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(x - rx * 1.05, y - ry * (1 - lid * 0.9) + ry * 0.92); ctx.lineTo(x + rx * 1.05, y - ry * (1 - lid * 0.9) + ry * 0.92); ctx.stroke(); }
+  // soft cheekbone shading + jaw shadow (gives structure, not blush)
+  const ec = ch.eyeC || '#3B2A22';
+  // almond eye: ink upper lash line with a flick, iris clipped by the lid
+  const eye = (x, y, w, h, lid, side, look) => {
+    lid = lid || 0; look = look || 0; w *= 1.2; h *= 1.35;
+    ctx.save();
+    ctx.beginPath(); ctx.moveTo(x - w, y); ctx.quadraticCurveTo(x, y - h * 2 * (1 - lid * 0.6), x + w, y - 2 * side); ctx.quadraticCurveTo(x, y + h * 1.4, x - w, y); ctx.closePath();
+    ctx.fillStyle = '#FBF7F2'; ctx.fill(); ctx.clip();
+    ctx.fillStyle = ec; ctx.beginPath(); ctx.arc(x + look, y - h * 0.15, h * 1.05, 0, TAU); ctx.fill();
+    ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(x + look, y - h * 0.15, h * 0.55, 0, TAU); ctx.fill();
+    ctx.fillStyle = PAL.white; ctx.beginPath(); ctx.arc(x + look - h * 0.35, y - h * 0.5, h * 0.28, 0, TAU); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = ink; ctx.lineWidth = 9;
+    ctx.beginPath(); ctx.moveTo(x - w - 2 * side, y + 2); ctx.quadraticCurveTo(x, y - h * 2 * (1 - lid * 0.6) - 1, x + w + 4 * side, y - 5); ctx.lineTo(x + w + 10 * side, y - 9); ctx.stroke();
   };
-  const brow = (x0, y0, x1, y1, w) => { ctx.strokeStyle = ch.browC || ink; ctx.lineWidth = w || 8; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); };
+  const brow = (x0, y0, x1, y1, bend, w) => { ctx.strokeStyle = ch.browC || ch.hairC || ink; ctx.lineWidth = (w || 11) * 1.3; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo((x0 + x1) / 2, Math.min(y0, y1) - (bend || 4), x1, y1); ctx.stroke(); };
+  const masked = !!ch.mask;
   if (shock) {
-    eye(cx - 34, cy - 28, 21, 25, 0); eye(cx + 34, cy - 28, 21, 25, 0);
-    brow(cx - 56, cy - 66, cx - 16, cy - 74); brow(cx + 16, cy - 74, cx + 56, cy - 66);
-    ctx.fillStyle = ink; ctx.beginPath(); ctx.ellipse(cx, cy + 46, 22, 26, 0, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#C24A4A'; ctx.beginPath(); ctx.ellipse(cx, cy + 58, 13, 9, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#FBF7F2';
+    for (const sx of [-1, 1]) { ctx.beginPath(); ctx.ellipse(cx + sx * 34, cy - 24, 18, 20, 0, 0, TAU); ctx.fill(); }
+    for (const sx of [-1, 1]) { ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(cx + sx * 34, cy - 22, 7, 0, TAU); ctx.fill(); ctx.strokeStyle = ink; ctx.lineWidth = 6; ctx.beginPath(); ctx.ellipse(cx + sx * 34, cy - 24, 18, 20, 0, 0, TAU); ctx.stroke(); }
+    brow(cx - 58, cy - 56, cx - 16, cy - 66, 6); brow(cx + 16, cy - 66, cx + 58, cy - 56, 6);
+    if (!masked) { ctx.fillStyle = ink; ctx.beginPath(); ctx.ellipse(cx, cy + 48, 20, 22, 0, 0, TAU); ctx.fill(); ctx.fillStyle = '#B23A44'; ctx.beginPath(); ctx.ellipse(cx, cy + 58, 12, 8, 0, 0, TAU); ctx.fill(); }
     return;
   }
-  // nose: small shaded hook
-  ctx.strokeStyle = 'rgba(60,30,30,0.75)'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(cx + 2, cy - 6); ctx.quadraticCurveTo(cx + 12, cy + 12, cx - 4, cy + 14); ctx.stroke();
+  // nose: a crisp side shadow + nostril tick
+  ctx.strokeStyle = 'rgba(70,30,25,0.55)'; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(cx + 6, cy - 14); ctx.quadraticCurveTo(cx + 13, cy + 12, cx + 2, cy + 16); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx - 10, cy + 16); ctx.lineTo(cx - 4, cy + 18); ctx.stroke();
+  const mouth = (pts, w) => { ctx.strokeStyle = ink; ctx.lineWidth = (w || 6) * 1.35; ctx.beginPath(); ctx.moveTo(pts[0], pts[1]); ctx.quadraticCurveTo(pts[2], pts[3], pts[4], pts[5]); ctx.stroke(); };
   switch (ch.face) {
-    case 'cool': {   // half-lidded, one brow up, sly half smile
-      eye(cx - 34, cy - 26, 19, 17, 3, 0.45); eye(cx + 34, cy - 26, 19, 17, 3, 0.45);
-      brow(cx - 54, cy - 52, cx - 16, cy - 50); brow(cx + 16, cy - 54, cx + 54, cy - 62);
-      ctx.strokeStyle = ink; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(cx - 24, cy + 40); ctx.quadraticCurveTo(cx + 8, cy + 48, cx + 34, cy + 30); ctx.stroke();
+    case 'smirk':   // one brow up, lids low, half smile pulled to one side
+      eye(cx - 36, cy - 20, 20, 9, 0.35, -1, 3); eye(cx + 36, cy - 20, 20, 9, 0.35, 1, 3);
+      brow(cx - 60, cy - 44, cx - 16, cy - 42, 3); brow(cx + 16, cy - 46, cx + 60, cy - 58, 8);
+      mouth([cx - 22, cy + 46, cx + 6, cy + 52, cx + 30, cy + 36]); ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(cx + 28, cy + 34); ctx.lineTo(cx + 35, cy + 40); ctx.stroke();
       break;
-    }
-    case 'grin': {   // big confident open smile
-      eye(cx - 34, cy - 28, 17, 20, 0); eye(cx + 34, cy - 28, 17, 20, 0);
-      brow(cx - 54, cy - 58, cx - 16, cy - 62); brow(cx + 16, cy - 62, cx + 54, cy - 58);
-      ctx.fillStyle = ink; ctx.beginPath(); ctx.moveTo(cx - 44, cy + 20); ctx.quadraticCurveTo(cx, cy + 82, cx + 44, cy + 20); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = PAL.white; ctx.beginPath(); ctx.moveTo(cx - 38, cy + 24); ctx.quadraticCurveTo(cx, cy + 40, cx + 38, cy + 24); ctx.lineTo(cx + 34, cy + 34); ctx.quadraticCurveTo(cx, cy + 46, cx - 34, cy + 34); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#D9605A'; ctx.beginPath(); ctx.ellipse(cx, cy + 56, 16, 8, 0, 0, TAU); ctx.fill();
+    case 'grin':    // confident wide grin, teeth
+      eye(cx - 36, cy - 22, 19, 10, 0.15, -1, 0); eye(cx + 36, cy - 22, 19, 10, 0.15, 1, 0);
+      brow(cx - 60, cy - 48, cx - 16, cy - 50, 6); brow(cx + 16, cy - 50, cx + 60, cy - 48, 6);
+      ctx.fillStyle = ink; ctx.beginPath(); ctx.moveTo(cx - 36, cy + 32); ctx.quadraticCurveTo(cx, cy + 74, cx + 38, cy + 28); ctx.quadraticCurveTo(cx, cy + 44, cx - 36, cy + 32); ctx.fill();
+      ctx.fillStyle = '#FBF7F2'; ctx.beginPath(); ctx.moveTo(cx - 30, cy + 36); ctx.quadraticCurveTo(cx, cy + 48, cx + 32, cy + 33); ctx.lineTo(cx + 28, cy + 42); ctx.quadraticCurveTo(cx, cy + 54, cx - 26, cy + 42); ctx.closePath(); ctx.fill();
       break;
-    }
-    case 'fierce': { // angled brows, narrowed eyes, smirk with a tooth
-      eye(cx - 34, cy - 24, 18, 14, 2, 0.3); eye(cx + 34, cy - 24, 18, 14, 2, 0.3);
-      brow(cx - 58, cy - 52, cx - 14, cy - 36, 10); brow(cx + 14, cy - 36, cx + 58, cy - 52, 10);
-      ctx.fillStyle = ink; ctx.beginPath(); ctx.moveTo(cx - 30, cy + 34); ctx.quadraticCurveTo(cx + 6, cy + 56, cx + 36, cy + 26); ctx.quadraticCurveTo(cx + 4, cy + 40, cx - 30, cy + 34); ctx.fill();
-      ctx.fillStyle = PAL.white; ctx.beginPath(); ctx.moveTo(cx + 6, cy + 38); ctx.lineTo(cx + 22, cy + 34); ctx.lineTo(cx + 16, cy + 44); ctx.fill();
+    case 'fierce':  // narrowed eyes, hard angled brows (mouth under a mask)
+      eye(cx - 36, cy - 18, 20, 8, 0.45, -1, 2); eye(cx + 36, cy - 18, 20, 8, 0.45, 1, 2);
+      brow(cx - 62, cy - 46, cx - 14, cy - 30, -2, 13); brow(cx + 14, cy - 30, cx + 62, cy - 46, -2, 13);
+      mouth([cx - 24, cy + 40, cx + 4, cy + 46, cx + 30, cy + 34]);
       break;
-    }
-    case 'smile': {  // bright eyes, closed happy smile, freckles
-      eye(cx - 34, cy - 28, 18, 22, 0); eye(cx + 34, cy - 28, 18, 22, 0);
-      brow(cx - 50, cy - 62, cx - 18, cy - 64, 6); brow(cx + 18, cy - 64, cx + 50, cy - 62, 6);
-      ctx.strokeStyle = ink; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(cx - 30, cy + 30); ctx.quadraticCurveTo(cx, cy + 56, cx + 30, cy + 30); ctx.stroke();
-      ctx.fillStyle = 'rgba(150,80,50,0.55)'; for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(cx + sx * (52 + i * 8), cy + 6 + (i % 2) * 7, 3, 0, TAU); ctx.fill(); }
+    case 'smile':   // bright, assured closed smile
+      eye(cx - 36, cy - 22, 19, 11, 0.1, -1, 0); eye(cx + 36, cy - 22, 19, 11, 0.1, 1, 0);
+      brow(cx - 58, cy - 50, cx - 18, cy - 52, 5, 9); brow(cx + 18, cy - 52, cx + 58, cy - 50, 5, 9);
+      mouth([cx - 26, cy + 36, cx, cy + 56, cx + 26, cy + 36]);
+      ctx.lineWidth = 3; for (const sx of [-1, 1]) { ctx.beginPath(); ctx.moveTo(cx + sx * 26, cy + 36); ctx.lineTo(cx + sx * 31, cy + 31); ctx.stroke(); }
       break;
-    }
-    case 'focus': {  // determined, straight mouth
-      eye(cx - 34, cy - 24, 17, 15, 0, 0.25); eye(cx + 34, cy - 24, 17, 15, 0, 0.25);
-      brow(cx - 56, cy - 46, cx - 14, cy - 40, 10); brow(cx + 14, cy - 40, cx + 56, cy - 46, 10);
-      ctx.strokeStyle = ink; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(cx - 22, cy + 38); ctx.lineTo(cx + 22, cy + 36); ctx.stroke();
+    case 'focus':   // locked in
+      eye(cx - 36, cy - 18, 20, 9, 0.4, -1, 0); eye(cx + 36, cy - 18, 20, 9, 0.4, 1, 0);
+      brow(cx - 60, cy - 40, cx - 14, cy - 34, 0, 12); brow(cx + 14, cy - 34, cx + 60, cy - 40, 0, 12);
+      mouth([cx - 20, cy + 42, cx, cy + 40, cx + 20, cy + 42], 6);
       break;
-    }
-    case 'wink': {   // wink + tongue-out grin
-      eye(cx - 34, cy - 28, 18, 21, 0);
-      ctx.strokeStyle = ink; ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(cx + 34, cy - 22, 16, PI * 1.1, PI * 1.9); ctx.stroke();
-      brow(cx - 54, cy - 60, cx - 16, cy - 64); brow(cx + 16, cy - 54, cx + 54, cy - 50);
-      ctx.fillStyle = ink; ctx.beginPath(); ctx.moveTo(cx - 40, cy + 22); ctx.quadraticCurveTo(cx, cy + 74, cx + 40, cy + 22); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = PAL.white; ctx.fillRect(cx - 30, cy + 24, 60, 9);
-      ctx.fillStyle = '#E8707A'; ctx.beginPath(); ctx.ellipse(cx + 8, cy + 54, 14, 16, 0.2, 0, TAU); ctx.fill();
+    case 'cool':    // calm, half-lidded
+      eye(cx - 36, cy - 20, 20, 9, 0.5, -1, 0); eye(cx + 36, cy - 20, 20, 9, 0.5, 1, 0);
+      brow(cx - 58, cy - 44, cx - 16, cy - 44, 3, 8); brow(cx + 16, cy - 44, cx + 58, cy - 44, 3, 8);
+      mouth([cx - 18, cy + 42, cx + 2, cy + 48, cx + 22, cy + 40]);
       break;
-    }
+    case 'wink':    // wink + cocky smile
+      eye(cx - 36, cy - 22, 19, 10, 0.15, -1, 0);
+      ctx.strokeStyle = ink; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(cx + 16, cy - 20); ctx.quadraticCurveTo(cx + 36, cy - 10, cx + 58, cy - 22); ctx.stroke();
+      brow(cx - 60, cy - 50, cx - 16, cy - 52, 6); brow(cx + 16, cy - 42, cx + 60, cy - 46, 2);
+      ctx.fillStyle = ink; ctx.beginPath(); ctx.moveTo(cx - 32, cy + 34); ctx.quadraticCurveTo(cx + 4, cy + 68, cx + 36, cy + 28); ctx.quadraticCurveTo(cx, cy + 46, cx - 32, cy + 34); ctx.fill();
+      ctx.fillStyle = '#FBF7F2'; ctx.beginPath(); ctx.moveTo(cx - 26, cy + 38); ctx.quadraticCurveTo(cx, cy + 48, cx + 30, cy + 33); ctx.lineTo(cx + 26, cy + 41); ctx.quadraticCurveTo(cx, cy + 52, cx - 22, cy + 43); ctx.closePath(); ctx.fill();
+      break;
   }
 }
 const _faceTex = {};
@@ -3029,176 +3091,511 @@ function faceTexture(ci) {
   return (_faceTex[ci] = t);
 }
 
-const LIMB = { ua: 0.31, fa: 0.31, th: 0.43, sh: 0.45 };
-const POLE_L = 1.18;
-const _riderGeo = {};
-function limbGeo(len, r, c, endFn, r2) {
-  const pb = new PB(7); pb.jit = 0;
-  pb.add(G.frus(Math.round((r2 || r) / r * 100) / 100, 8), c, 0, len / 2, 0, r, len, r);   // tapered: r at the root, r2 at the end
-  pb.sph(r * 1.05, c, 0, 0, 0, 1, 1, 1, 8);
-  if (endFn) endFn(pb);
-  return pb.geometry('body');
+/* ---------------- per-rider atlas: jacket wrap (top half) + top-sheet graphic (lower half) + a white texel.
+   One canvas + one toon material per character; the torso and the board / skis / sled meshes use it, so crisp
+   graphics and original wordmarks cost no extra draw calls. Jacket u: 0 back centre, .25 rider's right, .5 front, .75 left;
+   v: 0 = bottom of the hips, 1 = neck (hem at ~.09, chest ~.7, shoulders ~.87). Top sheet: u tail -> nose, v across. */
+const ATL = { W: 512, JH: 252, TY: 260, TH: 236, WHITE: [0.985, 0.012] };
+const JV = y => (y + 0.2) / 0.75;   // torso y (unscaled) -> jacket v
+const RFONT = (px, it) => `${it === false ? '' : 'italic '}900 ${px}px "Futura", "Arial Black", "Helvetica Neue", Impact, sans-serif`;
+function jacketPainter(ctx) {
+  const W = ATL.W, H = ATL.JH;
+  const X = u => u * W, Y = v => (1 - v) * H;
+  const wrap = fn => { for (const o of [-W, 0, W]) { ctx.save(); ctx.translate(o, 0); fn(); ctx.restore(); } };
+  const P = {
+    ctx, X, Y,
+    band(v0, v1, c) { ctx.fillStyle = c; ctx.fillRect(0, Y(v1), W, Y(v0) - Y(v1) + 0.6); },
+    grad(v0, v1, c0, c1) { const g = ctx.createLinearGradient(0, Y(v0), 0, Y(v1)); g.addColorStop(0, c0); g.addColorStop(1, c1); ctx.fillStyle = g; ctx.fillRect(0, Y(v1), W, Y(v0) - Y(v1) + 0.6); },
+    rect(u0, v0, u1, v1, c) { wrap(() => { ctx.fillStyle = c; ctx.fillRect(X(u0), Y(v1), X(u1) - X(u0), Y(v0) - Y(v1)); }); },
+    poly(pts, c) { wrap(() => { ctx.fillStyle = c; ctx.beginPath(); pts.forEach(([u, v], i) => (i ? ctx.lineTo(X(u), Y(v)) : ctx.moveTo(X(u), Y(v)))); ctx.closePath(); ctx.fill(); }); },
+    // chevron pointing down (dh > 0) or up (dh < 0), centred at uc, top edge at vc
+    chev(uc, vc, hw, dh, th, c) { P.poly([[uc - hw, vc], [uc, vc - dh], [uc + hw, vc], [uc + hw, vc - th], [uc, vc - dh - th], [uc - hw, vc - th]], c); },
+    text(str, uc, vc, px, c, o) { o = o || {}; wrap(() => { ctx.save(); ctx.translate(X(uc), Y(vc)); ctx.scale(o.sx || 1, o.sy || 0.72); ctx.rotate(o.rot || 0);
+      ctx.font = RFONT(px, o.italic); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      if (o.stroke) { ctx.lineWidth = o.lw || px * 0.16; ctx.strokeStyle = o.stroke; ctx.lineJoin = 'round'; ctx.strokeText(str, 0, 0); }
+      ctx.fillStyle = c; ctx.fillText(str, 0, 0); ctx.restore(); }); },
+    circle(uc, vc, r, c) { wrap(() => { ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(X(uc), Y(vc), r, r * 0.72, 0, 0, TAU); ctx.fill(); }); },
+    star(uc, vc, r, c, rot) { wrap(() => { ctx.save(); ctx.translate(X(uc), Y(vc)); ctx.scale(1, 0.72); ctx.rotate(rot || 0); ctx.fillStyle = c; ctx.beginPath();
+      for (let i = 0; i < 10; i++) { const a = -PI / 2 + i * PI / 5, rr = i % 2 ? r * 0.45 : r; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } ctx.closePath(); ctx.fill(); ctx.restore(); }); },
+    // all-over patterns in canvas pixels
+    camo(cols, seed, v0, v1) { const r = rng(seed); ctx.save(); ctx.beginPath(); ctx.rect(0, Y(v1), W, Y(v0) - Y(v1)); ctx.clip(); ctx.fillStyle = cols[0]; ctx.fillRect(0, 0, W, H);
+      for (let k = 1; k < cols.length; k++) for (let i = 0; i < 26; i++) { const x = r() * W, y = r() * H, s = 10 + r() * 22; ctx.fillStyle = cols[k]; ctx.beginPath();
+        for (let j = 0; j < 7; j++) { const a = j / 7 * TAU, rr = s * (0.6 + r() * 0.7); ctx.lineTo(x + Math.cos(a) * rr * 1.4, y + Math.sin(a) * rr * 0.8); } ctx.closePath(); ctx.fill();
+        if (x < 40) { ctx.save(); ctx.translate(W, 0); ctx.fill(); ctx.restore(); } } ctx.restore(); },
+    plaid(c1, c2, c3, sz, v0, v1) { ctx.save(); ctx.beginPath(); ctx.rect(0, Y(v1), W, Y(v0) - Y(v1)); ctx.clip(); ctx.fillStyle = c1; ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 0.6; ctx.fillStyle = c2; for (let x = 0; x < W; x += sz * 2) ctx.fillRect(x, 0, sz, H); for (let y = 0; y < H; y += sz * 2 * 0.72) ctx.fillRect(0, y, W, sz * 0.72);
+      ctx.globalAlpha = 1; ctx.fillStyle = c3; for (let x = 0; x < W; x += sz * 2) for (let y = 0; y < H; y += sz * 2 * 0.72) ctx.fillRect(x, y, sz, sz * 0.72); ctx.restore(); },
+  };
+  return P;
 }
+// top sheet painter: x = along (0 tail .. 1 nose), y = across (0..1). Text / shapes are scaled so they read undistorted on a board.
+function topPainter(ctx) {
+  const W = ATL.W, H = ATL.TH, K = (W / 1.6) / (H / 0.3);   // horizontal px per metre / vertical px per metre
+  const X = u => u * W, Y = v => v * H;
+  const T = {
+    ctx, X, Y, K,
+    fill(c) { ctx.fillStyle = c; ctx.fillRect(0, 0, W, H); },
+    gradL(c0, c1, c2) { const g = ctx.createLinearGradient(0, 0, W, 0); g.addColorStop(0, c0); if (c2) { g.addColorStop(0.5, c1); g.addColorStop(1, c2); } else g.addColorStop(1, c1); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); },
+    rect(u0, v0, u1, v1, c) { ctx.fillStyle = c; ctx.fillRect(X(u0), Y(v0), X(u1) - X(u0), Y(v1) - Y(v0)); },
+    poly(pts, c) { ctx.fillStyle = c; ctx.beginPath(); pts.forEach(([u, v], i) => (i ? ctx.lineTo(X(u), Y(v)) : ctx.moveTo(X(u), Y(v)))); ctx.closePath(); ctx.fill(); },
+    // chevron pointing to the nose, tip at u
+    chev(u, du, th, c) { T.poly([[u - du, 0], [u, 0.5], [u - du, 1], [u - du - th, 1], [u - th, 0.5], [u - du - th, 0]], c); },
+    stripes(c, w, gap, slope) { ctx.fillStyle = c; for (let x = -H * 2; x < W + H * 2; x += gap) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + w, 0); ctx.lineTo(x + w + slope * H, H); ctx.lineTo(x + slope * H, H); ctx.closePath(); ctx.fill(); } },
+    text(str, u, v, px, c, o) { o = o || {}; ctx.save(); ctx.translate(X(u), Y(v)); ctx.scale(K * (o.sx || 1.4), 1); ctx.font = RFONT(px, o.italic); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      if (o.stroke) { ctx.lineWidth = px * 0.14; ctx.strokeStyle = o.stroke; ctx.lineJoin = 'round'; ctx.strokeText(str, 0, 0); } ctx.fillStyle = c; ctx.fillText(str, 0, 0); ctx.restore(); },
+    dot(u, v, r, c) { ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(X(u), Y(v), r * K, r, 0, 0, TAU); ctx.fill(); },
+    star(u, v, r, c) { ctx.save(); ctx.translate(X(u), Y(v)); ctx.scale(K, 1); ctx.fillStyle = c; ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -PI / 2 + i * PI / 5, rr = i % 2 ? r * 0.45 : r; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } ctx.closePath(); ctx.fill(); ctx.restore(); },
+    bolt(u, v, s, c) { ctx.save(); ctx.translate(X(u), Y(v)); ctx.scale(K * 1.6, 1); ctx.fillStyle = c; ctx.beginPath();
+      [[-0.2, -1], [0.45, -1], [0.1, -0.15], [0.55, -0.15], [-0.35, 1.1], [-0.05, 0.15], [-0.5, 0.15]].forEach(([a, b], i) => (i ? ctx.lineTo(a * s, b * s) : ctx.moveTo(a * s, b * s))); ctx.closePath(); ctx.fill(); ctx.restore(); },
+  };
+  return T;
+}
+const VH = JV(-0.13), VCH = JV(0.33), VSH = JV(0.45);   // hem, chest, shoulder heights in jacket v
+const PAINT = [
+  { // Nova Reyes — KOLDFRONT
+    jacket(P) { P.band(0, VH, '#1F1B2E'); P.grad(VH, 1, '#3B2AA6', '#D0349A'); P.band(VH, VH + 0.05, '#B6E43A');
+      for (const uc of [0.5, 0]) { P.chev(uc, 0.74, 0.2, 0.17, 0.07, '#B6E43A'); P.chev(uc, 0.6, 0.15, 0.13, 0.04, '#B6E43A'); }
+      P.text('KOLDFRONT', 0, 0.86, 30, '#FFFFFF', { stroke: '#1F1B2E' }); P.rect(0.66, 0.52, 0.72, 0.56, '#B6E43A'); },
+    top(T) { T.gradL('#3B2AA6', '#7A34C2', '#D0349A'); for (const u of [0.62, 0.74, 0.86]) T.chev(u, 0.08, 0.035, '#B6E43A'); T.text('KOLDFRONT', 0.33, 0.5, 120, '#FFFFFF', { stroke: '#1F1B2E' }); T.rect(0, 0, 1, 0.05, '#B6E43A'); T.rect(0, 0.95, 1, 1, '#B6E43A'); },
+  },
+  { // Dex Okafor — YARD DOGS (black puffer vest over an orange hoodie)
+    jacket(P) { P.camo(['#5B6634', '#2C3220', '#A89A6A', '#3E4626'], 7, 0, VH); P.band(VH, 1, '#FF7A1A');
+      const vest = (u0, u1) => { P.rect(u0, VH, u1, 0.9, '#18161F'); for (let v = VH + 0.07; v < 0.9; v += 0.085) P.rect(u0, v, u1, v + 0.012, '#34313E'); };
+      vest(0.3, 0.7); vest(-0.2, 0.2); P.rect(0.495, VH, 0.505, 0.9, '#FF7A1A');
+      P.text('YARD', 0, 0.68, 40, '#FF7A1A'); P.text('DOGS', 0, 0.5, 40, '#FF7A1A'); P.rect(0.56, 0.62, 0.64, 0.66, '#FF7A1A'); },
+    top(T) { T.fill('#FF7A1A'); const r = rng(11); for (const c of ['#18161F', '#5B6634', '#FFB16A']) for (let i = 0; i < 40; i++) { const u = r(), v = r(), s = 0.04 + r() * 0.05; T.poly([[u - s, v], [u, v - s * 4], [u + s, v + s], [u - s * 0.3, v + s * 4]], c); }
+      T.rect(0.18, 0.36, 0.82, 0.64, '#18161F'); T.text('YARD DOGS', 0.5, 0.5, 64, '#FF7A1A', { italic: false }); },
+  },
+  { // Mika Sato — SATO RACING (white with a teal sash, teal bib)
+    jacket(P) { P.band(0, 1, '#F6F7FB'); P.band(0, 0.42, '#12B3A8');
+      for (const uc of [0.5, 0]) { const s = uc === 0.5 ? 1 : -1; P.poly([[uc - 0.25 * s, 0.98], [uc - 0.12 * s, 0.98], [uc + 0.25 * s, 0.4], [uc + 0.12 * s, 0.4]], '#12B3A8');
+        P.poly([[uc - 0.08 * s, 0.98], [uc - 0.05 * s, 0.98], [uc + 0.3 * s, 0.4], [uc + 0.27 * s, 0.4]], '#6B4BFF'); }
+      P.band(0.42, 0.44, '#0E8C84'); P.rect(0.4, 0.42, 0.44, 0.75, '#12B3A8'); P.rect(0.56, 0.42, 0.6, 0.75, '#12B3A8');
+      P.text('SATO', 0, 0.64, 46, '#12B3A8', { stroke: '#F6F7FB' }); P.text('RACING', 0, 0.5, 20, '#6B4BFF'); },
+    top(T) { T.fill('#F6F7FB'); T.stripes('#12B3A8', 34, 78, 0.6); T.stripes('#6B4BFF', 8, 78, 0.6); T.rect(0.36, 0.3, 0.64, 0.7, '#F6F7FB'); T.text('SATO', 0.5, 0.5, 90, '#12B3A8'); },
+  },
+  { // Rook Vance — race suit, bib 07
+    jacket(P) { P.band(0, 1, '#E0262A'); P.rect(0.2, 0, 0.3, 0.92, '#141218'); P.rect(0.7, 0, 0.8, 0.92, '#141218'); P.band(0.93, 1, '#141218');
+      for (const uc of [0.5]) { P.chev(uc, 0.86, 0.2, 0.2, 0.06, '#F6F7FB'); P.chev(uc, 0.72, 0.2, 0.2, 0.06, '#F6F7FB'); }
+      P.rect(-0.1, 0.3, 0.1, 0.72, '#F6F7FB'); P.text('07', 0, 0.53, 64, '#141218', { italic: false }); P.rect(-0.1, 0.66, 0.1, 0.7, '#E0262A');
+      P.text('VANCE', 0.5, 0.45, 26, '#F6F7FB'); },
+    top(T) { T.fill('#E0262A'); T.rect(0, 0, 1, 0.12, '#141218'); T.rect(0, 0.88, 1, 1, '#141218'); for (const u of [0.55, 0.68, 0.81]) T.chev(u, 0.1, 0.045, '#F6F7FB'); T.text('07', 0.3, 0.5, 130, '#F6F7FB', { stroke: '#141218' }); },
+  },
+  { // Juno Blaze — BLAZE (pink / yellow split, checker hem)
+    jacket(P) { P.band(0, 1, '#FF3FA4'); P.poly([[0.5, 0.95], [0.85, 0.95], [0.85, 0.15], [0.62, 0.15]], '#FFD12A'); P.poly([[0, 0.95], [0.35, 0.95], [0.35, 0.15], [0.12, 0.15]], '#FFD12A'); P.poly([[0, 0.95], [-0.15, 0.95], [-0.15, 0.5]], '#FFD12A');
+      for (let i = 0; i < 32; i++) for (let j = 0; j < 2; j++) if ((i + j) % 2) P.rect(i / 32, VH + j * 0.05, (i + 1) / 32, VH + (j + 1) * 0.05, '#18161F'); else P.rect(i / 32, VH + j * 0.05, (i + 1) / 32, VH + (j + 1) * 0.05, '#F6F7FB');
+      P.band(0, VH, '#E8308F'); P.text('BLAZE', 0, 0.76, 42, '#18161F', { stroke: '#FFD12A', lw: 8 }); },
+    top(T) { for (let i = 0; i < 12; i++) for (let j = 0; j < 3; j++) T.rect(i / 12, j / 3, (i + 1) / 12, (j + 1) / 3, (i + j) % 2 ? '#FF3FA4' : '#FFD12A'); T.rect(0.3, 0.12, 0.7, 0.88, '#18161F'); T.bolt(0.5, 0.5, 90, '#FFD12A'); },
+  },
+  { // Tank Halvorsen — buffalo plaid flannel + canvas bib overalls
+    jacket(P) { P.plaid('#C8241F', '#18161F', '#18161F', 22, 0, 1);
+      P.band(0, 0.4, '#8A6A44'); P.rect(0.34, 0.4, 0.66, 0.74, '#8A6A44'); P.rect(0.43, 0.56, 0.57, 0.68, '#6E5232'); P.rect(-0.12, 0.4, 0.12, 0.6, '#8A6A44');
+      for (const u of [0.37, 0.63]) P.rect(u - 0.025, 0.72, u + 0.025, 1, '#8A6A44'); for (const u of [-0.08, 0.08]) P.rect(u - 0.025, 0.58, u + 0.025, 1, '#8A6A44');
+      for (const u of [0.37, 0.63]) P.circle(u, 0.73, 5, '#C9D2E6'); P.text('HAUL', 0, 0.48, 22, '#5E472C', { italic: false }); },
+    top(T) { T.fill('#FFC21A'); T.stripes('#18161F', 34, 70, -0.8); T.rect(0.32, 0.25, 0.68, 0.75, '#18161F'); T.text('TANK', 0.5, 0.5, 100, '#FFC21A', { italic: false }); },
+  },
+  { // Pixie Quinn — FLOAT (mint anorak, lilac pocket, pink star)
+    jacket(P) { P.band(0, VH, '#A08CF0'); P.band(VH, 1, '#7FE0BC'); P.band(VH, VH + 0.045, '#A08CF0'); P.rect(0.4, 0.3, 0.6, 0.5, '#A08CF0'); P.rect(0.42, 0.47, 0.58, 0.5, '#8C78E0');
+      P.star(0, 0.68, 34, '#FF5FA8', 0.15); P.text('FLOAT', 0, 0.38, 30, '#A08CF0', { stroke: '#F6F7FB', lw: 6 }); P.star(0.62, 0.72, 9, '#FF5FA8'); },
+    top(T) { T.gradL('#7FE0BC', '#B8E8F0', '#FF8FC4'); for (let i = 0; i < 14; i++) for (let j = 0; j < 3; j++) T.dot((i + (j % 2) * 0.5 + 0.25) / 14, (j + 0.5) / 3, 16, '#A08CF0'); T.star(0.5, 0.5, 80, '#F6F7FB'); T.star(0.5, 0.5, 52, '#FF5FA8'); },
+  },
+  { // Ozzy Marlow — studded black jacket, red tape X, patches
+    jacket(P) { P.ctx.save(); P.ctx.beginPath(); P.ctx.rect(0, P.Y(VH), ATL.W, ATL.JH); P.ctx.clip(); P.plaid('#B01E2A', '#18161F', '#5A0E16', 9, 0, VH); P.ctx.restore();
+      P.band(VH, 1, '#25222E'); P.band(VH, VH + 0.04, '#3A3646');
+      P.poly([[-0.17, 0.9], [-0.12, 0.9], [0.17, 0.22], [0.12, 0.22]], '#D0242C'); P.poly([[0.17, 0.9], [0.12, 0.9], [-0.17, 0.22], [-0.12, 0.22]], '#D0242C');
+      P.rect(0.6, 0.6, 0.68, 0.7, '#A6F23A'); P.text('OZ', 0.64, 0.65, 18, '#18161F', { italic: false }); P.rect(0.33, 0.28, 0.41, 0.36, '#F6F7FB'); P.circle(0.37, 0.32, 6, '#D0242C');
+      P.text('NO RULES', 0, 0.12 + VH, 20, '#A6F23A'); },
+    top(T) { T.fill('#B01E2A'); for (let i = 0; i < 16; i++) T.rect(i / 16, 0, i / 16 + 0.025, 1, '#18161F'); for (let j = 0; j < 4; j++) T.rect(0, j / 4 + 0.08, 1, j / 4 + 0.15, '#18161F'); for (let j = 0; j < 4; j++) T.rect(0, j / 4 + 0.2, 1, j / 4 + 0.215, '#E8B020');
+      const r = rng(5); for (let i = 0; i < 30; i++) T.dot(0.15 + r() * 0.7, r(), 4 + r() * 14, '#A6F23A'); T.text('NO RULES', 0.5, 0.5, 80, '#A6F23A', { stroke: '#18161F' }); },
+  },
+  { // Sierra Frost — white to ice gradient, navy yoke, FROST
+    jacket(P) { P.band(0, VH, '#1D2E6E'); P.grad(VH, 1, '#52B6F0', '#F6F7FB'); P.band(0.74, 0.8, '#1D2E6E'); P.band(0.8, 0.815, '#52B6F0');
+      P.rect(0.385, 0.2, 0.415, 0.74, '#1D2E6E'); P.rect(0.585, 0.2, 0.615, 0.74, '#1D2E6E'); P.text('FROST', 0.66, 0.6, 18, '#1D2E6E'); },
+    top(T) { T.gradL('#F6F7FB', '#B6E6FF', '#52B6F0'); T.poly([[0, 1], [0.08, 0.55], [0.16, 0.78], [0.26, 0.25], [0.37, 0.7], [0.45, 0.45], [0.55, 0.85], [0.6, 1]], '#1D2E6E'); T.poly([[0.26, 0.25], [0.3, 0.37], [0.27, 0.42], [0.22, 0.38]], '#F6F7FB'); T.text('FROST', 0.78, 0.5, 80, '#1D2E6E'); },
+  },
+];
+const _riderAtlas = {};
+function riderAtlasMat(ci) {
+  if (_riderAtlas[ci]) return _riderAtlas[ci];
+  const p = PAINT[ci % PAINT.length];
+  const tex = canvasTex(ATL.W, ATL.W, ctx => {
+    ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, ATL.W, ATL.W);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, ATL.W, ATL.JH); ctx.clip(); p.jacket(jacketPainter(ctx)); ctx.restore();
+    ctx.save(); ctx.translate(0, ATL.TY); ctx.beginPath(); ctx.rect(0, 0, ATL.W, ATL.TH); ctx.clip(); p.top(topPainter(ctx)); ctx.restore();
+    ctx.fillStyle = '#FFFFFF'; ctx.fillRect(ATL.W - 24, ATL.W - 14, 24, 14);
+  });
+  tex.anisotropy = 4;
+  return (_riderAtlas[ci] = makeToon({ map: tex, bias: 0.18, rim: 0.85, cls: 1.0, grain: 0.4, fill: 0.8 }));
+}
+// uv helpers: jacket (from torso-space y), top sheet (along 0..1, across 0..1), white texel for everything else
+const uvJacket = (u, v) => [u, 1 - (1 - v) * ATL.JH / ATL.W];
+const uvTop = (a, b) => [a, 1 - (ATL.TY + Math.max(0, Math.min(1, b)) * ATL.TH) / ATL.W];
+// give every geometry in a PB list a uv attribute (white texel unless already set)
+function fillUV(list) {
+  for (const g of list || []) if (!g.attributes.uv) { const n = g.attributes.position.count, a = new Float32Array(n * 2); for (let i = 0; i < n; i++) { a[i * 2] = ATL.WHITE[0]; a[i * 2 + 1] = ATL.WHITE[1]; } g.setAttribute('uv', new T.BufferAttribute(a, 2)); }
+}
+// per-triangle uv: test(cx, cy, cz) on the triangle centroid; map(x, y, z) -> [u, v] for its vertices; others get the white texel
+function triUV(g, test, map) {
+  const p = g.attributes.position.array, n = g.attributes.position.count, a = new Float32Array(n * 2);
+  for (let i = 0; i < n; i += 3) {
+    const cx = (p[i * 3] + p[i * 3 + 3] + p[i * 3 + 6]) / 3, cy = (p[i * 3 + 1] + p[i * 3 + 4] + p[i * 3 + 7]) / 3, cz = (p[i * 3 + 2] + p[i * 3 + 5] + p[i * 3 + 8]) / 3;
+    const on = test(cx, cy, cz);
+    for (let k = 0; k < 3; k++) { const q = i + k; const uv = on ? map(p[q * 3], p[q * 3 + 1], p[q * 3 + 2]) : ATL.WHITE; a[q * 2] = uv[0]; a[q * 2 + 1] = uv[1]; }
+  }
+  g.setAttribute('uv', new T.BufferAttribute(a, 2));
+}
+
+/* ---------------- geometry helpers */
+const LIMB = { ua: 0.31, fa: 0.3, th: 0.45, sh: 0.47 };
+const LEG_D = LIMB.th + LIMB.sh - 0.88;      // legs are longer than v6: pelvis heights in setPose add this
+const POLE_L = 1.2;
+const HEAD_R = 0.155;
+const _riderGeo = {};
+// tube through rings [y, rx, rz, zoff] (linear between rings), seam at the back, optional end caps. Coordinates are final.
+function ringTube(rings0, radial, caps, sub, vOf) {
+  let rings = rings0;
+  if (sub > 1) { rings = []; for (let i = 0; i < rings0.length - 1; i++) { const a = rings0[i], b = rings0[i + 1]; for (let k = 0; k < sub; k++) { const f = k / sub; rings.push(a.map((v, q) => (v || 0) + ((b[q] || 0) - (v || 0)) * f)); } } rings.push(rings0[rings0.length - 1]); }
+  const pos = [], idx = [], nr = rings.length;
+  for (let i = 0; i < nr; i++) {
+    const [y, rx, rz, zo] = rings[i];
+    for (let j = 0; j <= radial; j++) { const a = PI + j / radial * TAU; pos.push(Math.sin(a) * rx, y, Math.cos(a) * rz + (zo || 0)); }
+  }
+  const W = radial + 1;
+  for (let i = 0; i < nr - 1; i++) for (let j = 0; j < radial; j++) { const a = i * W + j, b = a + 1, c = a + W, d = c + 1; idx.push(a, b, d, a, d, c); }
+  if (caps) {
+    const b0 = pos.length / 3; pos.push(0, rings[0][0], rings[0][3] || 0);
+    for (let j = 0; j < radial; j++) idx.push(b0, j + 1, j);
+    const t = nr - 1, b1 = pos.length / 3; pos.push(0, rings[t][0], rings[t][3] || 0);
+    for (let j = 0; j < radial; j++) idx.push(b1, t * W + j, t * W + j + 1);
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  if (vOf) { const uv = []; for (let i = 0; i < nr; i++) for (let j = 0; j <= radial; j++) uv.push(...uvJacket(j / radial, vOf(rings[i][0])));
+    if (caps) { uv.push(...ATL.WHITE, ...ATL.WHITE); } g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); }
+  // weld the seam normals
+  const n = g.attributes.normal;
+  for (let i = 0; i < nr; i++) { const a = i * W, b = a + radial; const x = n.getX(a) + n.getX(b), y = n.getY(a) + n.getY(b), z = n.getZ(a) + n.getZ(b), l = Math.hypot(x, y, z) || 1; n.setXYZ(a, x / l, y / l, z / l); n.setXYZ(b, x / l, y / l, z / l); }
+  return g;
+}
+// add a non-unit geometry built in final coordinates (colour fn gets final coordinates)
+const OPEN = (k, n) => base('open' + k + '_' + n, () => new T.CylinderGeometry(k, 1, 1, n, 3, true));
+const putF = (pb, g, c, mode) => { const m0 = pb.cmode; pb.cmode = mode || 'quad'; const r = pb.put(g, c, _P.set(0, 0, 0), _Q.identity(), _S.set(1, 1, 1)); pb.cmode = m0; return r; };
+// curved band (goggle lens / frame): open cylinder arc around the head at radius r, height h, centred on +z
+function arcBand(r, h, arc, seg, vseg) { return new T.CylinderGeometry(r, r * 0.97, h, seg || 14, vseg || 3, true, -arc / 2, arc); }
+// limb: rings along +y (t 0..1), colour fn (t, x, y, z)
+function limbTube(len, prof, cfn, radial, sub) {
+  const rings = prof.map(([t, r]) => [t * len, r, r, 0]);
+  const g = ringTube(rings, radial || 10, true, sub || 2);
+  return { g, c: (x, y, z) => cfn(y / len, x, y, z) };
+}
+
 function riderGeos(ci, kind) {
   const key = ci + kind;
   if (_riderGeo[key]) return _riderGeo[key];
-  const ch = CHARS[ci], bw = ch.build[0], bh = ch.build[1];
-  const j1 = col(ch.jacket), j2 = col(ch.jacket2 || ch.jacket), p1 = ch.pants, p2 = ch.pants2 || ch.pants;
+  const ch = CHARS[ci], bw = ch.build[0], bh = ch.build[1], fit = ch.fit || 1;
   const out = {};
-  // torso (origin at pelvis, forward +z). Colour-blocked shell jacket: hem band + shoulder yoke in the accent colour.
-  let pb = new PB(ci * 13 + 1); pb.jit = 0.015;
-  pb.sph(0.21, p1, 0, 0.02, 0, 1.12 * bw, 0.78, 0.95, 12);
-  const jfn = ch.plaid
-    ? (x, y, z) => ((Math.floor(x * 5 + 10) + Math.floor(y * 5 + 10)) % 2 ? j1 : (Math.floor(x * 10 + 20) % 2 && Math.floor(y * 10 + 20) % 2 ? j2 : j1.clone().lerp(j2, 0.4)))
-    : ch.race ? (x, y, z) => (Math.abs(x) > 0.55 && y > -0.6 ? j2 : j1)
-      : (x, y, z) => (y < -0.5 ? j2 : (y > 0.55 + x * 0.25 ? j2 : j1));
-  pb.add(G.sph(14), jfn, 0, 0.25 * bh, 0, 0.255 * bw, 0.33 * bh, 0.22, 0, 0, 0);
-  // hood (on the back), collar, zip, chest pocket + small original logo badge
-  if (!ch.race) { pb.sph(0.14, ch.jacket2 || ch.jacket, 0, 0.44 * bh, -0.15, 1.35 * bw, 0.72, 0.85, 10); pb.tor(0.13, 0.06, ch.jacket, 0, 0.47 * bh, 0.01, PI / 2, 0, 0, TAU, 12); }
-  else pb.tor(0.12, 0.045, ch.jacket2, 0, 0.47 * bh, 0.01, PI / 2, 0, 0, TAU, 12);
-  pb.box(0.022, 0.46 * bh, 0.03, PAL.ink, 0, 0.25 * bh, 0.218);
-  pb.box(0.1, 0.07, 0.03, ch.jacket2 || PAL.white, -0.11 * bw, 0.33 * bh, 0.205, 0, -0.35, 0);
-  pb.sph(0.04, PAL.white, 0.11 * bw, 0.34 * bh, 0.2, 1, 1, 0.35, 8); pb.sph(0.028, ch.gear[0] === PAL.white ? PAL.ice2 : ch.gear[0], 0.11 * bw, 0.34 * bh, 0.212, 1, 1, 0.3, 8);
-  if (ch.tape) { pb.box(0.05, 0.36 * bh, 0.03, ch.jacket2, 0.15 * bw, 0.25 * bh, 0.19, 0, 0.5, 0.35); pb.box(0.05, 0.3 * bh, 0.03, PAL.white, -0.16 * bw, 0.2 * bh, 0.19, 0, -0.5, -0.5);
-    for (let i = 0; i < 6; i++) pb.sph(0.016, PAL.steel, Math.sin(-1.2 + i * 0.5) * 0.26 * bw, 0.43 * bh, Math.cos(-1.2 + i * 0.5) * 0.13, 1, 1, 1, 4); }
-  for (const sx of [-1, 1]) pb.sph(0.07, ch.jacket2 || ch.jacket, sx * 0.21 * bw, 0.4 * bh, 0, 1, 0.65, 1.1, 7);
-  pb.tor(0.2 * bw, 0.04, PAL.ink, 0, -0.02, 0, PI / 2, 0, 0, TAU, 14);   // belt line
-  out.torso = pb.geometry('body', { amp: 0.008, freq: 6 });
-  out.shoulder = [0.22 * bw, 0.38 * bh, 0];
-  out.neck = 0.47 * bh;
-  // head (origin at neck, face +z). Slightly smaller, sportier head than v5.
-  const hs = ch.head, R = 0.27;
-  pb = new PB(ci * 13 + 2); pb.jit = 0.01;
-  pb.cyl(0.085, 0.12, ch.skin, 0, 0.02, 0, 0, 0, 0, 8);   // neck
-  pb.sph(R, ch.skin, 0, R * hs[1] * 0.92, 0, hs[0], hs[1], hs[2], 16);
-  const hy = R * hs[1] * 0.92, top = hy + R * hs[1], fz = R * hs[2];
-  pb.sph(0.055, ch.skin, -R * hs[0], hy - 0.01, 0, 0.6, 1, 1, 6); pb.sph(0.055, ch.skin, R * hs[0], hy - 0.01, 0, 0.6, 1, 1, 6);
-  pb.sph(0.03, ch.skin, 0, hy - 0.015, fz - 0.004, 0.9, 0.8, 1.0, 6);   // tiny nose bump (the nose line is in the face texture)
-  if (ch.beard) { pb.add(G.sph(12), (x, y, z) => (y < 0.05 ? ch.beard : ch.skin), 0, hy - 0.06, 0.02, R * hs[0] * 1.02, R * 0.92, R * hs[2] * 0.98, 0, 0, 0); pb.sph(0.07, ch.beard, 0, hy - 0.085, fz - 0.01, 1.4, 0.5, 0.6, 6); }
-  const hc = ch.hairC;
+  const [g1, g2, g3] = ch.gear;
+  /* ---------- torso: pelvis origin, +z forward. Pants hips, jacket from the hem up, shoulders, neck. */
+  let pb = new PB(ci * 13 + 1); pb.jit = 0.012;
+  const race = !!ch.race, jf = race ? 0.88 : fit;   // jacket looseness
+  const RINGS = [
+    [-0.2, 0.112, 0.098], [-0.16, 0.14, 0.115], [-0.13, 0.148, 0.12],
+    [-0.13, race ? 0.15 : 0.198 * jf, race ? 0.123 : 0.158 * jf], [-0.09, race ? 0.152 : 0.192 * jf, race ? 0.124 : 0.154 * jf], [0.02, 0.174 * jf, 0.14 * jf], [0.14, 0.168 * jf, 0.133 * jf, 0.008], [0.24, 0.18 * jf, 0.136 * jf, 0.012],
+    [0.33, 0.205 * jf, 0.142 * jf, 0.014], [0.4, 0.214 * jf, 0.138 * jf, 0.01], [0.45, 0.21 * jf, 0.128 * jf, 0], [0.495, 0.178 * jf, 0.112 * jf, -0.006], [0.53, 0.118, 0.088, -0.004], [0.55, 0.07, 0.066, 0],
+  ].map(([y, rx, rz, zo]) => [y * bh, rx * bw, rz * (0.5 + 0.5 * bw), zo || 0]);
+  const HEM = -0.13 * bh, NECK = 0.55 * bh, TOPJ = 0.53 * bh;
+  const halfW = 0.2 * bw * jf, halfD = 0.14 * jf;
+  const bib = ch.bib;
+  putF(pb, ringTube(RINGS, 20, true, 2, y => JV(y / bh)), '#FFFFFF');
+  // waistband + belt under the hem
+  pb.tor(0.142 * bw, 0.016, PAL.ink, 0, -0.145 * bh, 0, PI / 2, 0, 0, TAU, 12);
+  // zip + zip pull, collar, hood or high collar
+  const frontZ = y => { let a = RINGS[0], b = RINGS[RINGS.length - 1]; for (let i = 0; i < RINGS.length - 1; i++) if (y >= RINGS[i][0] && y <= RINGS[i + 1][0]) { a = RINGS[i]; b = RINGS[i + 1]; break; } const k = (y - a[0]) / Math.max(1e-4, b[0] - a[0]); return a[2] + (b[2] - a[2]) * k + (a[3] || 0); };
+  if (!bib) for (let i = 0; i < 6; i++) { const y0 = HEM + (TOPJ - 0.04 - HEM) * i / 6, y1 = HEM + (TOPJ - 0.04 - HEM) * (i + 1) / 6; pb.segBox([0, y0, frontZ(y0) + 0.004], [0, y1, frontZ(y1) + 0.004], 0.018, 0.012, ch.zipC || PAL.ink); }
+  if (!bib) pb.box(0.024, 0.04, 0.012, PAL.steel, 0.0, 0.42 * bh, frontZ(0.42 * bh) + 0.012);
+  if (ch.collar === 'high') pb.frus(0.08, 0.095, 0.085, ch.jacket2, 0, NECK + 0.01, 0.004, 14);
+  else { pb.frus(0.085, 0.1, 0.06, ch.jacket2 || ch.jacket, 0, NECK, 0.005, 14); pb.tor(0.086, 0.022, ch.jacket2 || ch.jacket, 0, NECK + 0.03, 0.005, PI / 2, 0, 0, TAU, 12); }
+  if (ch.hood) { pb.sph(0.13, ch.hoodC || ch.jacket, 0, NECK - 0.03, -0.12, 1.25 * bw, 0.62, 0.7, 10); pb.tor(0.1, 0.03, ch.jacket2, 0, NECK - 0.0, -0.1, PI / 2 + 0.5, 0, 0, TAU, 10); }
+  // chest badge: an original mark (diamond + bar) in the signature accent
+  if (!bib && !race) { const bz = frontZ(0.36 * bh); pb.sph(0.032, PAL.white, -0.1 * bw, 0.36 * bh, bz - 0.006, 1, 1, 0.35, 8); pb.add(G.box(), g3 || g2, -0.1 * bw, 0.36 * bh, bz + 0.003, 0.03, 0.03, 0.01, 0, 0, PI / 4); }
+  if (race) { const bz = frontZ(0.3 * bh); pb.box(0.15, 0.13, 0.012, PAL.white, 0, 0.27 * bh, bz + 0.002); pb.box(0.11, 0.025, 0.014, PAL.ink, 0, 0.29 * bh, bz + 0.004); pb.box(0.07, 0.025, 0.014, g1, 0, 0.25 * bh, bz + 0.004); }
+  // shoulder caps (sleeve colour) + optional studs
+  for (const sx of [-1, 1]) pb.sph(0.09 * Math.min(1.12, fit), ch.sleeve(0.02, sx, 0, 0), sx * 0.212 * bw * Math.min(1.1, jf), 0.44 * bh, -0.005, 1.05, 0.95, 1, 8);
+  if (ch.studs) for (const sx of [-1, 1]) for (let i = 0; i < 5; i++) { const a = -0.8 + i * 0.4; pb.cone(0.014, 0.03, PAL.steel, sx * (0.2 * bw + Math.sin(a) * 0.01), 0.44 * bh + 0.085, Math.sin(a) * 0.07, 0, 0, 0, 4); }
+  if (ch.pack) {   // avalanche pack: body, lid, side straps, handle
+    const [pc, pc2] = ch.pack;
+    pb.add(G.sph(12), (x, y, z) => (y > 0.55 ? pc2 : pc), 0, 0.28 * bh, -0.19, 0.15 * bw, 0.2 * bh, 0.08);
+    pb.box(0.24 * bw, 0.26 * bh, 0.1, pc, 0, 0.26 * bh, -0.17); pb.box(0.2 * bw, 0.03, 0.11, pc2, 0, 0.17 * bh, -0.175); pb.box(0.03, 0.2 * bh, 0.11, pc2, 0.07, 0.27 * bh, -0.18);
+    pb.tor(0.03, 0.008, pc2, 0, 0.47 * bh, -0.19, 0, 0, 0, PI, 8);
+  }
+  fillUV(pb.lists.body); out.torso = pb.geometry('body');
+  out.shoulder = [0.212 * bw * Math.min(1.1, jf), 0.44 * bh, 0];
+  out.neck = NECK;
+
+  /* ---------- head: origin at the neck, face +z */
+  const hs = ch.head || [0.94, 1.06, 1.0], R = HEAD_R;
+  pb = new PB(ci * 13 + 2); pb.jit = 0.006;
+  pb.cyl(0.058 * Math.min(1.2, bw), 0.12, ch.skin, 0, 0.03, 0.005, 0, 0, 0, 10);   // neck
+  const hy = 0.055 + R * hs[1], top = hy + R * hs[1], fz = R * hs[2], sideX = R * hs[0];
+  pb.sph(R, ch.skin, 0, hy, 0, hs[0], hs[1], hs[2], 13);
+  pb.sph(R * 0.62, ch.skin, 0, hy - R * 0.5, R * 0.2, hs[0] * 1.05, 0.9, 1.0, 9);   // jaw
+  for (const sx of [-1, 1]) pb.sph(0.028, ch.skin, sx * sideX * 0.98, hy - 0.01, -0.01, 0.55, 1, 0.8, 6);   // ears
+  pb.sph(0.02, ch.skin, 0, hy - 0.02, fz - 0.006, 0.7, 1.15, 0.9, 7);   // nose
+  const hc = ch.hairC, H = { R, hy, top, fz, sideX };
+  const cap = (k, c, front) => pb.add(G.hemi(12), c, 0, hy + (front || 0.008), -0.006, sideX * k, R * hs[1] * k, fz * k * 0.99);
   switch (ch.hair) {
-    case 'long': pb.sph(R * 1.04, hc, 0, hy - 0.04, -0.05, hs[0], hs[1] * 1.12, hs[2] * 0.8, 12); for (const sx of [-1, 1]) pb.seg([sx * R * 0.85, hy + 0.04, -0.04], [sx * R * 0.9, hy - 0.32, -0.06], 0.075, hc, 6); pb.seg([0, hy, -0.14], [0, hy - 0.4, -0.2], 0.16, hc, 7); break;
-    case 'buzz': pb.hemi(R * 1.02, hc, 0, hy + 0.02, -0.01, hs[0], hs[1] * 0.98, hs[2] * 0.98, 12); break;
-    case 'buns': pb.hemi(R * 1.03, hc, 0, hy + 0.01, -0.02, hs[0], hs[1], hs[2] * 0.95, 12); for (const sx of [-1, 1]) { pb.sph(0.1, hc, sx * R * 0.62, top - 0.02, -0.04, 1, 1, 1, 8); } pb.seg([R * 0.9, hy + 0.05, 0.08], [R * 0.95, hy - 0.12, 0.1], 0.03, hc, 4); break;
-    case 'afro': pb.sph(R * 1.38, hc, 0, hy + 0.1, -0.06, hs[0], hs[1] * 0.92, hs[2] * 0.9, 12); break;
-    case 'pony': pb.hemi(R * 1.03, hc, 0, hy + 0.01, -0.02, hs[0], hs[1], hs[2] * 0.95, 12); pb.sph(0.12, hc, 0.06, hy + 0.15, fz * 0.72, 1.5, 0.5, 0.6, 8); pb.sph(0.07, hc, 0, top - 0.04, -R * 0.75, 1, 1, 1, 6);
-      pb.seg([0, top - 0.06, -R * 0.85], [0, hy - 0.05, -R * 1.45], 0.075, hc, 6); pb.seg([0, hy - 0.05, -R * 1.45], [0, hy - 0.3, -R * 1.3], 0.05, hc, 5); break;
-    case 'bob': pb.sph(R * 1.06, hc, 0, hy + 0.03, -0.06, hs[0], hs[1] * 0.95, hs[2] * 0.85, 12); pb.sph(R * 0.55, hc, 0, hy + R * 0.62, R * 0.38, 1.55, 0.55, 1, 8); break;
-    case 'mohawk': pb.hemi(R * 1.008, col(ch.skin).clone().lerp(col(hc), 0.25).multiplyScalar(0.85), 0, hy + 0.03, 0, hs[0] * 0.99, hs[1] * 0.95, hs[2], 12);
-      pb.box(0.11, 0.08, R * 1.9, hc, 0, top - 0.005, -0.02);
-      for (let i = 0; i < 7; i++) pb.cone(0.075, 0.3 - Math.abs(i - 2) * 0.02, hc, 0, top + 0.1 - Math.abs(i - 2) * 0.012 - i * 0.012, 0.2 - i * 0.07, -0.35 + i * 0.16, 0, 0, 5); break;
-    case 'tufts': for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) pb.sph(0.065, hc, sx * (R * hs[0] + 0.01), hy + 0.06 - i * 0.06, -0.06 + i * 0.03, 1, 1, 1, 6); break;
-    case 'spikes': for (let i = 0; i < 7; i++) { const a = -1.4 + i * 0.47; pb.cone(0.07, 0.2, hc, Math.sin(a) * 0.12, top - 0.02, -Math.cos(a) * 0.1, -0.5 * Math.cos(a), 0, 0.5 * Math.sin(a), 5); } break;
+    case 'long': {
+      cap(1.06, hc);
+      pb.sph(R * 1.04, hc, 0, hy - 0.01, -0.03, hs[0], hs[1] * 0.98, hs[2] * 0.85, 10);
+      for (const sx of [-1, 1]) { pb.add(G.sph(8), hc, sx * sideX * 0.9, hy - 0.07, 0.0, 0.045, 0.14, 0.09, 0.15, 0, sx * 0.12); }
+      // flowing back mass, colour fades to the tips, flicking out at the ends
+      const n = 4; for (let i = 0; i < n; i++) { const k = i / (n - 1);
+        pb.add(G.sph(8), _cc(hc, ch.hairTip || hc, k * 1.4 - 0.35), 0, hy - 0.03 - k * 0.3, -R * 0.78 - k * 0.1 - k * k * 0.06, 0.13 - k * 0.025 + (i === n - 1 ? 0.02 : 0), 0.075, 0.065 - k * 0.015, -0.3 - k * 0.5, 0, 0); }
+      break;
+    }
+    case 'buzz': cap(1.02, hc, 0.0); break;
+    case 'buns':
+      cap(1.04, hc);
+      for (const sx of [-1, 1]) { pb.sph(0.062, hc, sx * R * 0.55, top + 0.01, -0.03, 1, 1, 1, 10); pb.tor(0.045, 0.012, ch.hairTie, sx * R * 0.52, top - 0.03, -0.03, PI / 2, 0, sx * 0.4, TAU, 10); }
+      pb.sph(R * 1.02, hc, 0, hy - 0.02, -0.04, hs[0], hs[1] * 0.92, hs[2] * 0.82, 10);
+      break;
+    case 'afro':
+      cap(1.04, hc);
+      pb.add(G.sph(12), (x, y, z) => (vnoise3(x * 5, y * 5, z * 5) > 0.58 ? bright(hc, 1.4) : hc), 0, hy + 0.11, -0.075, R * 1.55, R * 1.35, R * 1.45);
+      break;
+    case 'mohawk': {
+      cap(1.012, _cc(ch.skin, '#5A4A3A', 0.3));
+      for (let i = 0; i < 8; i++) { const a = -0.9 + i * 0.34, h = 0.15 + 0.05 * Math.sin((i + 0.5) / 8 * PI);
+        const bx = 0, by = hy + Math.cos(a) * R * hs[1] * 1.0, bz = Math.sin(a) * fz * 1.0;
+        pb.cone(0.04, h, _cc(hc, '#2E8A1A', i % 2 * 0.25), bx, by + Math.cos(a) * h * 0.45, bz + Math.sin(a) * h * 0.45, a, 0, 0, 5); }
+      pb.box(0.06, 0.05, R * 1.7, hc, 0, top - 0.004, -0.01);
+      break;
+    }
+    case 'bob':
+      cap(1.06, hc);
+      for (let i = 0; i < 5; i++) pb.sph(0.035, hc, -0.07 + i * 0.035, hy + R * 0.55, fz * 0.82, 1, 1.2, 0.7, 6);   // bangs
+      for (const sx of [-1, 1]) pb.add(G.sph(10), hc, sx * sideX * 0.88, hy - 0.04, 0.02, 0.05, 0.09, 0.07);
+      break;
+    case 'tufts': for (const sx of [-1, 1]) pb.add(G.sph(8), hc, sx * sideX * 0.95, hy - 0.0, -0.03, 0.04, 0.05, 0.06); break;
+    case 'braid': {
+      cap(1.04, hc);
+      let y = hy - 0.02, z = -R * 0.95;
+      for (let i = 0; i < 8; i++) { pb.sph(0.034 - i * 0.0015, i % 2 ? bright(hc, 0.85) : hc, (i % 2 ? 0.008 : -0.008), y, z, 1, 1.25, 1, 6); y -= 0.05; z -= 0.012; }
+      pb.tor(0.02, 0.008, ch.pack ? ch.pack[1] : g2, 0, y + 0.03, z, 0, 0, 0, TAU, 8); pb.cone(0.03, 0.07, hc, 0, y - 0.01, z, PI, 0, 0, 6);
+      break;
+    }
   }
+  if (ch.beard) {
+    const bc = ch.beard;
+    pb.add(G.sph(14), (x, y, z) => (y < -0.05 ? bc : vnoise3(x * 9, y * 9, z * 9) > 0.5 ? bc : bright(bc, 0.85)), 0, hy - R * 0.58, R * 0.12, sideX * 1.06, R * 0.66, fz * 1.0);
+    pb.sph(0.05, bc, 0, hy - 0.04, fz * 0.92, 1.6, 0.45, 0.6, 8);   // moustache
+  }
+  if (ch.mask === 'bandana') {
+    const mc = ch.maskC;
+    pb.add(G.sph(12), (x, y, z) => (vnoise3(x * 26, y * 26, z * 26) > 0.74 ? PAL.white : mc), 0, hy - R * 0.38, R * 0.1, sideX * 1.1, R * 0.74, fz * 1.02);
+    pb.tor(sideX * 1.04, 0.014, mc, 0, hy - 0.005, -0.01, PI / 2 + 0.25, 0, 0, TAU, 14);
+  } else if (ch.mask === 'gaiter') {
+    const mc = ch.maskC;
+    pb.add(OPEN(0.94, 14), (x, y, z) => _cc(mc, ch.hatC2 || mc, 0.55 - y), 0, hy - R * 0.62, 0.008, sideX * 1.07, R * 1.25, fz * 1.06);
+    pb.add(G.tor(0.1, TAU, 16, 6), mc, 0, hy - 0.005, 0.008, sideX * 1.04, fz * 1.02, 0.4, PI / 2, 0, 0);
+  }
+  // headwear
   switch (ch.hat) {
-    case 'beanie': pb.hemi(R * 1.06, ch.hatC, 0, hy + 0.085, 0, hs[0], hs[1] * 0.98, hs[2], 14); pb.tor(R * hs[0] * 1.0, 0.045, ch.hatC, 0, hy + 0.1, 0, PI / 2, 0, 0, TAU, 16);
-      pb.add(G.tor(0.15, TAU, 16, 6), (x, y, z) => (Math.floor(Math.atan2(x, y) * 3) % 2 ? ch.hatC : PAL.white), 0, hy + 0.1, 0, R * hs[0] * 1.0, R * hs[0] * 1.0, R * hs[0], PI / 2, 0, 0);
-      if (ch.pom) pb.sph(0.075, ch.pom, 0, top + 0.085, -0.02, 1, 1, 1, 8); break;
-    case 'capback': pb.hemi(R * 1.05, ch.hatC, 0, hy + 0.08, 0, hs[0], hs[1] * 0.95, hs[2], 14); pb.box(0.22, 0.025, 0.17, ch.hatC, 0, hy + 0.1, -fz - 0.06, 0.12, 0, 0);
-      pb.sph(0.028, PAL.white, 0, top + 0.06, 0, 1, 1, 1, 5); pb.box(0.09, 0.05, 0.02, PAL.white, 0, hy + 0.14, -fz - 0.005); break;
-    case 'helmet': pb.add(G.hemi(16), (x, y, z) => (Math.abs(x) < 0.16 ? PAL.white : ch.hatC), 0, hy - 0.0, -0.005, R * hs[0] * 1.13, R * hs[1] * 1.12, R * hs[2] * 1.12, 0, 0, 0);
-      pb.sph(R * 1.05, ch.hatC, 0, hy - 0.06, -0.06, hs[0] * 1.06, 0.7, hs[2] * 0.85, 12); break;
-    case 'band': pb.tor(R * hs[0] * 1.0, 0.035, ch.hatC, 0, hy + 0.13, -0.01, PI / 2 + 0.2, 0, 0, TAU, 16); break;
-    case 'muffs': for (const sx of [-1, 1]) { pb.sph(0.085, ch.hatC, sx * R * hs[0] * 1.02, hy + 0.0, 0, 0.75, 1, 1, 10); pb.sph(0.05, ch.gear[0], sx * R * hs[0] * 1.12, hy, 0, 0.5, 1, 1, 6); }
-      pb.tor(R * hs[0] * 1.06, 0.022, ch.hatC, 0, hy, -0.01, 0, 0, 0, PI, 14); break;
+    case 'slouch': {   // slouchy rib-knit beanie with a fold and a droop at the back
+      const c1 = ch.hatC, c2 = ch.hatC2;
+      pb.add(G.hemi(14), (x, y, z) => (((Math.atan2(x, z) * 9 / PI) % 1 + 1) % 1 < 0.5 ? c1 : bright(c1, 0.85)), 0, hy + 0.02, -0.004, sideX * 1.13, R * hs[1] * 1.16, fz * 1.12);
+      pb.sph(R * 0.95, c1, 0, hy + R * 0.72, -R * 0.62, 1.05, 0.75, 1.05, 10);
+      pb.add(OPEN(1, 14), (x, y, z) => (Math.abs(y) < 0.18 ? c2 : c1), 0, hy + 0.02, -0.004, sideX * 1.16, 0.05, fz * 1.15);
+      pb.box(0.05, 0.03, 0.012, PAL.white, sideX * 0.55, hy + 0.02, fz * 1.1, 0, 0.5, 0);
+      break;
+    }
+    case 'bucket': {
+      const cc = ch.camo;
+      const camoF = (x, y, z) => camoAt(x, y, z, 26, cc, 2);
+      pb.add(OPEN(0.97, 14), camoF, 0, hy + R * 0.62, -0.004, sideX * 1.1, R * 0.75, fz * 1.12);
+      pb.add(G.hemi(12), camoF, 0, hy + R * 0.98, -0.004, sideX * 1.06, R * 0.25, fz * 1.08);
+      pb.add(G.frus(0.66, 18), camoF, 0, hy + R * 0.18, -0.004, sideX * 1.75, 0.05, fz * 1.72);
+      pb.add(OPEN(1, 14), '#18161F', 0, hy + R * 0.3, -0.004, sideX * 1.12, 0.022, fz * 1.14);
+      break;
+    }
+    case 'aero': {   // downhill helmet: shell, tail, chin bar, white chevron
+      const c1 = ch.hatC, c2 = ch.hatC2;
+      const hc2 = (x, y, z) => (Math.abs(x) < 0.16 && y > 0.25 ? c2 : Math.abs(Math.abs(x) - 0.34) < 0.07 && y > 0.2 ? '#141218' : c1);
+      pb.add(G.hemi(14), hc2, 0, hy - 0.012, -0.02, sideX * 1.2, R * hs[1] * 1.28, fz * 1.28);
+      pb.add(G.sph(10), (x, y, z) => (y < -0.5 ? '#141218' : c1), 0, hy - 0.03, -R * 0.42, sideX * 1.2, R * 0.85, R * 0.95);
+      for (const sx of [-1, 1]) pb.add(G.sph(10), c1, sx * sideX * 0.98, hy - 0.04, -0.01, 0.035, R * 0.55, R * 0.62);
+      pb.add(G.cone(12), c1, 0, hy - 0.02, -R * 1.35, R * 0.8, R * 0.9, R * 0.5, -PI / 2 - 0.3, 0, 0);
+      break;
+    }
+    case 'helmet': {   // freeride helmet with vents and a colour band
+      const c1 = ch.hatC, c2 = ch.hatC2;
+      pb.add(G.hemi(14), (x, y, z) => (Math.abs(x) < 0.12 ? c2 : c1), 0, hy - 0.005, -0.008, sideX * 1.16, R * hs[1] * 1.2, fz * 1.2);
+      for (const sx of [-1, 1]) pb.box(0.012, 0.02, 0.08, '#141218', sx * 0.05, top + 0.022, -0.02, 0.0, 0, sx * 0.2);
+      break;
+    }
+    case 'beanie': {   // watch cap with a thick fold
+      const c1 = ch.hatC;
+      pb.add(G.hemi(12), (x, y, z) => (((Math.atan2(x, z) * 10 / PI) % 1 + 1) % 1 < 0.5 ? c1 : bright(c1, 0.86)), 0, hy + 0.03, -0.004, sideX * 1.1, R * hs[1] * 1.12, fz * 1.1);
+      pb.add(OPEN(1, 14), c1, 0, hy + 0.035, -0.004, sideX * 1.16, 0.065, fz * 1.16);
+      pb.box(0.045, 0.026, 0.012, '#F6F7FB', sideX * 0.5, hy + 0.035, fz * 1.12, 0, 0.45, 0);
+      break;
+    }
+    case 'band': pb.add(OPEN(1, 14), ch.hatC, 0, hy + R * 0.45, -0.004, sideX * 1.1, 0.045, fz * 1.1); break;
+    case 'hood': {   // hood up: shell around the head with a face opening, contrast lining at the rim, drawstrings
+      const c1 = ch.hatC, c2 = ch.hatC2;
+      const hg = new T.SphereGeometry(1, 14, 9, PI / 2 + 0.95, TAU - 1.9, 0, PI * 0.78);
+      prep(hg); pb.add(hg, c1, 0, hy + 0.01, -0.025, sideX * 1.32, R * hs[1] * 1.3, fz * 1.28);
+      pb.add(G.tor(0.12, TAU, 18, 6), c2, 0, hy + 0.0, fz * 0.88, sideX * 0.88, R * 1.08, 0.04, 0, 0, 0);
+      for (const sx of [-1, 1]) pb.seg([sx * 0.04, hy - R * 0.9, fz * 0.9], [sx * 0.05, hy - R * 1.6, fz * 1.0], 0.007, PAL.white, 4);
+      pb.sph(R * 0.9, c1, 0, hy - R * 0.4, -R * 1.05, 1.15, 0.8, 0.7, 10);
+      break;
+    }
   }
-  if (ch.goggles === 'fore') {   // goggles pushed up on the forehead
-    pb.tor(R * hs[0] * 1.07, 0.02, PAL.ink, 0, hy + 0.17, -0.01, PI / 2 + 0.28, 0, 0, TAU, 16);
-    pb.sph(0.085, PAL.ink, 0, hy + 0.2, fz * 0.8, 1.7, 0.68, 0.5, 10); pb.sph(0.078, ch.lens || PAL.glass, 0, hy + 0.205, fz * 0.84, 1.66, 0.58, 0.5, 10);
-    pb.sph(0.016, PAL.white, -0.06, hy + 0.225, fz * 0.84 + 0.036, 1.3, 1, 0.5, 4);
-  } else if (ch.goggles === 'on') { // racing goggles over the eyes
-    pb.tor(R * hs[0] * 1.08, 0.025, PAL.ink, 0, hy + 0.03, 0, PI / 2, 0, 0, TAU, 16);
-    pb.sph(0.11, PAL.ink, 0, hy + 0.03, fz - 0.01, 1.85, 0.78, 0.62, 12); pb.sph(0.1, ch.lens || PAL.glass, 0, hy + 0.033, fz + 0.005, 1.8, 0.66, 0.58, 12);
-    pb.sph(0.025, PAL.white, -0.08, hy + 0.055, fz + 0.06, 1.4, 1, 0.5, 4);
+  if (ch.phones) {   // headphones over the bucket hat
+    pb.add(G.tor(0.12, PI, 14, 6), '#18161F', 0, 0.0, -0.01, 0.1, 0.11, 0.1, PI / 2 + 0.3, 0, PI);
+    for (const sx of [-1, 1]) { pb.cyl(0.048, 0.035, '#18161F', sx * 0.1, 0.0, 0.04, 0.3, 0, PI / 2 + sx * 0.5, 12); pb.cyl(0.038, 0.014, ch.phones, sx * 0.118, 0.01, 0.045, 0.3, 0, PI / 2 + sx * 0.5, 12); }
   }
-  if (ch.shades) {
-    pb.box(0.34, 0.025, 0.03, PAL.ink, 0, hy + 0.05, fz + 0.0);
-    for (const sx of [-1, 1]) { pb.sph(0.065, PAL.ink, sx * 0.085, hy + 0.02, fz - 0.012, 1.25, 0.85, 0.5, 8); pb.sph(0.058, ch.shades, sx * 0.085, hy + 0.022, fz - 0.003, 1.2, 0.78, 0.45, 8); }
-    for (const sx of [-1, 1]) pb.seg([sx * 0.16, hy + 0.04, fz - 0.03], [sx * R * hs[0] * 0.98, hy + 0.04, -0.02], 0.012, PAL.ink, 4);
+  // goggles / shades: frame band + mirrored gradient lens + highlight + strap
+  if (ch.goggles) {
+    const [lt, lb] = ch.lens, fc = ch.frameC || PAL.ink;
+    const lensF = hgt => (x, y, z) => { const k = 0.5 - y / hgt; const s = (x * 3 + y * 9 + 10) % 1; return s < 0.1 ? new T.Color(1.5, 1.5, 1.5) : _cc(lt, lb, k * 1.3 - 0.15).multiplyScalar(1.12); };
+    const shades = ch.goggles === 'shades', up = ch.goggles === 'fore';
+    const gr = (ch.hat === 'aero' || ch.hat === 'helmet' ? fz * 1.18 : up ? fz * (ch.hat === 'slouch' ? 1.06 : 0.96) : fz * 1.06), gh = shades ? 0.045 : up ? 0.056 : 0.062, arc = shades ? 1.9 : up ? 1.9 : 2.1;
+    const gy = up ? hy + R * 0.58 : hy + 0.012;
+    const tilt = up ? -0.5 : 0;
+    const fr = arcBand(gr + 0.004, gh + 0.016, arc + 0.16, 12, 1); prep(fr);
+    pb.add(fr, fc, 0, gy, 0, 1, 1, 1, tilt, 0, 0);
+    const ln = arcBand(gr + 0.012, gh, arc, 12, 3); prep(ln);
+    pb.cmode = 'vert'; pb.add(ln, lensF(gh), 0, gy, 0, 1, 1, 1, tilt, 0, 0); pb.cmode = 'tri';
+    if (!shades) pb.add(OPEN(1, 14), fc === PAL.white || fc === '#FFFFFF' || fc === '#F6F7FB' ? '#18161F' : fc, 0, gy - 0.0, -0.005, gr * 0.98, 0.022, gr * 0.98, tilt, 0, 0);
+    else for (const sx of [-1, 1]) pb.seg([sx * gr * 0.82, gy + 0.01, gr * 0.5], [sx * sideX * 1.02, gy + 0.005, -0.05], 0.007, fc, 4);
   }
-  out.head = pb.geometry('body', { amp: 0.006, freq: 6 });
-  out.face = GB['face' + ci] || (GB['face' + ci] = new T.SphereGeometry(R * 1.008, 20, 14, PI / 2 - 1.1, 2.2, 0.7, 1.6).scale(hs[0], hs[1], hs[2]).translate(0, hy, 0));
-  // limbs: sleeves with contrast cuffs + chunky gloves, baggy pants with a flared cuff
-  const mitt = ch.mitt || PAL.ink;
-  out.ua = limbGeo(LIMB.ua, 0.075, ch.jacket, null, 0.068);
-  out.fa = limbGeo(LIMB.fa, 0.068, ch.jacket, pb => {
-    pb.tor(0.066, 0.028, ch.jacket2 || PAL.white, 0, LIMB.fa - 0.04, 0, PI / 2, 0, 0, TAU, 10);
-    pb.sph(0.088, mitt, 0, LIMB.fa + 0.04, 0, 1, 1.15, 0.85, 9); pb.sph(0.04, mitt, 0.065, LIMB.fa + 0.01, 0.025, 1, 1.2, 1, 6);
-  }, 0.062);
-  out.th = limbGeo(LIMB.th, 0.11, p1, null, 0.1);
-  out.sh = limbGeo(LIMB.sh, 0.098, p1, pb => { pb.add(G.frus(1.3, 9), p2, 0, LIMB.sh - 0.05, 0, 0.1, 0.1, 0.1); }, 0.098);
-  const [c1, c2] = ch.gear;
+  out.head = pb.geometry('body');
+  out.face = GB['face7_' + ci] || (GB['face7_' + ci] = new T.SphereGeometry(R * 1.006, 14, 10, PI / 2 - 1.1, 2.2, 0.7, 1.6).scale(hs[0], hs[1], hs[2]).translate(0, hy, 0));
+  out.headInfo = H;
+
+  /* ---------- limbs */
+  const mitt = ch.mitt || PAL.ink, sl = (t, x, y, z) => ch.sleeve(t, x, y, z);
+  const af = race ? 0.84 : Math.min(1.15, fit * 1.05);
+  pb = new PB(ci * 13 + 7); pb.jit = 0;
+  let L = limbTube(LIMB.ua, [[0, 0.074 * af], [0.5, 0.072 * af], [1, 0.066 * af]], (t, x, y, z) => sl(t * 0.5, x, y, z), 10);
+  putF(pb, L.g, L.c); pb.sph(0.074 * af, sl(0, 0, 0, 0), 0, 0, 0, 1, 1, 1, 6);
+  out.ua = pb.geometry('body');
+  pb = new PB(ci * 13 + 8); pb.jit = 0;
+  L = limbTube(LIMB.fa, [[0, 0.066 * af], [0.84, 0.07 * af], [0.88, 0.072 * af], [0.9, 0.05], [1, 0.05]], (t, x, y, z) => (t > 0.89 ? mitt : sl(0.5 + t * 0.5, x, y, z)), 10);
+  putF(pb, L.g, L.c); pb.sph(0.066 * af, sl(0.5, 0, 0, 0), 0, 0, 0, 1, 1, 1, 6);
+  // glove: gauntlet + hand + thumb + knuckle stripe
+  pb.frus(0.056, 0.062, 0.06, mitt, 0, LIMB.fa - 0.005, 0, 10);
+  pb.sph(0.05, mitt, 0, LIMB.fa + 0.055, 0.0, 0.95, 1.3, 0.72, 8);
+  pb.sph(0.022, mitt, 0.045, LIMB.fa + 0.03, 0.02, 1, 1.6, 1, 6);
+  pb.box(0.07, 0.014, 0.02, bright(mitt, 0.7), 0, LIMB.fa + 0.07, 0.03);
+  out.fa = pb.geometry('body');
+  const lf = race ? 0.78 : fit;
+  const pantF = up => (t, x, y, z) => ch.pant(t, up, x, y, z);
+  pb = new PB(ci * 13 + 9); pb.jit = 0;
+  L = limbTube(LIMB.th, [[0, 0.118 * lf], [0.3, 0.116 * lf], [0.7, 0.104 * lf], [1, 0.096 * lf]], pantF(true), 10);
+  putF(pb, L.g, L.c); pb.sph(0.112 * lf, ch.pant(0, true, 0, 0, 0), 0, 0, 0, 1, 1, 1, 6);
+  if (!race) { pb.sph(0.07 * lf, ch.pants2 && ch.pants2 !== ch.pants ? ch.pant(0.55, true, 0, 0.25, 0.1) : ch.pants, 0.0, LIMB.th * 0.55, 0.0, 1.5, 1.3, 1.5, 8); }   // cargo bulk (symmetric)
+  out.th = pb.geometry('body');
+  pb = new PB(ci * 13 + 10); pb.jit = 0;
+  const flare = race ? [[0, 0.09 * lf], [0.5, 0.082 * lf], [1, 0.08 * lf]] : [[0, 0.096 * lf], [0.3, 0.092 * lf], [0.55, 0.096 * lf], [0.62, 0.1 * lf], [0.66, 0.097 * lf], [0.78, 0.106 * lf], [0.86, 0.104 * lf], [0.95, 0.118 * lf], [1, 0.12 * lf]];
+  L = limbTube(LIMB.sh, flare, pantF(false), 10, race ? 2 : 1);
+  putF(pb, L.g, L.c); pb.sph(0.096 * lf, ch.pant(0, false, 0, 0, 0), 0, 0, 0, 1, 1, 1, 6);
+  if (race) pb.add(G.cylS(12), PAL.white, 0, LIMB.sh * 0.45, 0, 0.09 * lf, LIMB.sh * 0.5, 0.09 * lf);   // shin guards
+  if (kind === 'sled') {   // sled riders show their boots (moon-boot style, symmetric so the limb roll doesn't matter)
+    const bc = ch.boot || PAL.ink;
+    pb.cyl(0.085, 0.08, bc, 0, LIMB.sh + 0.03, 0, 0, 0, 0, 12); pb.sph(0.095, bc, 0, LIMB.sh + 0.09, 0, 1, 0.8, 1, 12); pb.cyl(0.098, 0.03, PAL.ink, 0, LIMB.sh + 0.14, 0, 0, 0, 0, 12);
+  }
+  out.sh = pb.geometry('body');
+
+  /* ---------- ride gear with signature top sheets */
   if (kind === 'board') {
     pb = new PB(ci * 13 + 3); pb.jit = 0;
-    const bg = new T.BoxGeometry(0.3, 0.045, 1.6, 2, 1, 16); prep(bg);
-    const p = bg.attributes.position.array;
-    for (let i = 0; i < p.length; i += 3) { const az = Math.abs(p[i + 2]); if (az > 0.55) p[i + 1] += (az - 0.55) * (az - 0.55) * 1.1; const w = az > 0.62 ? Math.max(0.55, 1 - (az - 0.62) * 2.2) : 1; p[i] *= w; }
-    bg.computeVertexNormals();
-    pb.put(bg, (x, y, z) => (y < -0.015 ? (Math.abs(x) > 0.11 ? PAL.steel : PAL.ink) : (Math.abs(z) > 0.62 ? c2 : Math.abs(z) < 0.05 ? PAL.white : (((Math.abs(z) * 3.2 - Math.abs(x) * 4 + 10) % 1) < 0.38 ? c2 : c1))), new T.Vector3(0, 0.05, 0), new T.Quaternion(), new T.Vector3(1, 1, 1));
+    const bg = new T.BoxGeometry(0.3, 0.04, 1.6, 6, 1, 24); prep(bg);
+    pb.cmode = 'quad';
+    const gb = pb.put(bg, (x, y, z) => (y < -0.012 ? (Math.abs(x) > 0.12 ? PAL.steel : _cc(g1, '#18161F', 0.55)) : Math.abs(y) < 0.012 ? g2 : '#FFFFFF'), new T.Vector3(0, 0.05, 0), new T.Quaternion(), new T.Vector3(1, 1, 1));
+    triUV(gb, (x, y, z) => y > 0.069, (x, y, z) => uvTop(z / 1.6 + 0.5, 0.5 - x / 0.3));
+    const p = gb.attributes.position.array;
+    for (let i = 0; i < p.length; i += 3) { const az = Math.abs(p[i + 2]); if (az > 0.55) p[i + 1] += (az - 0.55) * (az - 0.55) * 1.1; const w = az > 0.62 ? Math.max(0.5, 1 - (az - 0.62) * 2.4) : 1 - 0.04 * Math.cos(p[i + 2] / 0.62 * PI / 2); p[i] *= w; }
+    gb.computeVertexNormals(); pb.cmode = 'tri';
+    const bc = ch.boot || PAL.tire;
     for (const sz of [-0.26, 0.26]) {
-      pb.box(0.28, 0.05, 0.2, PAL.ink, 0, 0.1, sz);
-      pb.box(0.24, 0.13, 0.3, ch.boot || PAL.tire, 0.02, 0.16, sz); pb.box(0.14, 0.06, 0.32, PAL.cream, 0.02, 0.24, sz);
-      pb.box(0.04, 0.26, 0.2, c2, -0.13, 0.25, sz, 0, 0, 0.25);
-      pb.box(0.27, 0.05, 0.07, c2, 0.0, 0.26, sz - 0.07); pb.box(0.27, 0.05, 0.07, c2, 0.02, 0.2, sz + 0.1);
+      // binding: base plate, heel cup + highback, two straps in the gear colours
+      pb.box(0.26, 0.025, 0.2, '#18161F', 0, 0.082, sz);
+      pb.add(G.box(), '#18161F', -0.135, 0.21, sz, 0.03, 0.26, 0.19, 0, 0, 0.18);
+      pb.box(0.02, 0.16, 0.13, g1, -0.12, 0.2, sz, 0, 0, 0.18);
+      // boot: sole, toe, shaft, tongue, lace dial (rider faces +x on the board)
+      pb.box(0.31, 0.04, 0.13, '#18161F', 0.025, 0.11, sz);
+      pb.sph(0.075, bc, 0.1, 0.145, sz, 1.2, 0.62, 0.85, 8);
+      pb.add(G.cyl(10), bc, -0.03, 0.2, sz, 0.085, 0.17, 0.075, 0, 0, -0.08);
+      pb.box(0.03, 0.14, 0.09, bright(bc, 0.85), 0.05, 0.22, sz, 0, 0, -0.35);
+      pb.cyl(0.018, 0.012, g2, 0.0, 0.2, sz + (sz > 0 ? 0.075 : -0.075), PI / 2, 0, 0, 8);
+      pb.box(0.06, 0.05, 0.22, g2, 0.12, 0.16, sz, 0, 0, -0.5); pb.box(0.06, 0.05, 0.21, g2, -0.02, 0.24, sz, 0, 0, 0.1);
     }
-    out.board = pb.geometry('body');
+    fillUV(pb.lists.body); out.board = pb.geometry('body');
   } else if (kind === 'ski') {
     // one ski + binding + boot, binding centre at the origin, tip toward +z. Ankle point: (0, 0.15, -0.03).
     pb = new PB(ci * 13 + 4); pb.jit = 0;
-    const sg = new T.BoxGeometry(0.085, 0.028, 1.78, 1, 1, 22); prep(sg);
+    const sg0 = new T.BoxGeometry(0.085, 0.026, 1.8, 2, 1, 24); prep(sg0);
+    pb.cmode = 'quad';
+    const sg = pb.put(sg0, (x, y, z) => (y < -0.008 ? _cc(g1, '#18161F', 0.6) : Math.abs(y) < 0.008 ? g2 : '#FFFFFF'), new T.Vector3(0, 0.016, 0), new T.Quaternion(), new T.Vector3(1, 1, 1));
+    triUV(sg, (x, y, z) => y > 0.028, (x, y, z) => uvTop(z / 1.8 + 0.5, 0.5 - x / 0.085));
     const p = sg.attributes.position.array;
     for (let i = 0; i < p.length; i += 3) {
-      const z = p[i + 2] + 0.1;   // ski runs z -0.79..+0.99
+      const z = p[i + 2] + 0.1;
       p[i + 2] = z;
-      if (z > 0.68) { const k = (z - 0.68) / 0.31; p[i + 1] += k * k * 0.16; p[i + 2] -= k * k * 0.05; p[i] *= 1.0 + 0.12 * Math.sin(k * PI); }
-      if (z < -0.66) { const k = (-0.66 - z) / 0.13; p[i + 1] += k * k * 0.045; }
-      const sc = Math.abs(z) < 0.2 ? 0.9 : 1.0; p[i] *= sc;   // waist (sidecut)
+      if (z > 0.7) { const k = (z - 0.7) / 0.3; p[i + 1] += k * k * 0.16; p[i + 2] -= k * k * 0.05; p[i] *= 1.0 + 0.12 * Math.sin(k * PI); }
+      if (z < -0.66) { const k = (-0.66 - z) / 0.14; p[i + 1] += k * k * 0.05; }
+      p[i] *= 0.88 + 0.12 * Math.min(1, Math.abs(z) / 0.6);   // sidecut
     }
-    sg.computeVertexNormals();
-    pb.put(sg, (x, y, z) => (y < -0.008 ? PAL.ink : (z > 0.7 ? c2 : z < -0.6 ? c2 : (Math.abs(x) < 0.012 ? PAL.white : ((z * 4 + 10) % 1 < 0.22 ? c2 : c1)))), new T.Vector3(0, 0.016, 0), new T.Quaternion(), new T.Vector3(1, 1, 1));
-    pb.box(0.07, 0.03, 0.14, PAL.steel, 0, 0.045, 0.17); pb.box(0.075, 0.045, 0.12, PAL.ink, 0, 0.05, -0.19);   // toe + heel piece
-    pb.box(0.012, 0.02, 0.36, PAL.steel, 0.045, 0.04, -0.02);
+    sg.computeVertexNormals(); pb.cmode = 'tri';
+    pb.box(0.07, 0.03, 0.14, PAL.steel, 0, 0.045, 0.17); pb.box(0.075, 0.045, 0.12, '#18161F', 0, 0.05, -0.19);
+    pb.box(0.012, 0.02, 0.36, g2, 0.045, 0.04, -0.02);
     const bc = ch.boot || PAL.white;
-    pb.box(0.12, 0.07, 0.33, PAL.ink, 0, 0.085, -0.005);                           // boot sole
-    pb.add(G.sph(10), bc, 0, 0.13, 0.04, 0.065, 0.06, 0.15);                         // toe box
-    pb.add(G.cyl(10), bc, 0, 0.2, -0.04, 0.072, 0.2, 0.085, -0.25, 0, 0);            // cuff
-    for (let i = 0; i < 3; i++) pb.box(0.15, 0.02, 0.05, i % 2 ? c2 : PAL.ink, 0, 0.15 + i * 0.055, 0.02 - i * 0.02, -0.25, 0, 0);   // buckles
-    out.ski = pb.geometry('body');
+    pb.box(0.11, 0.05, 0.32, '#18161F', 0, 0.08, -0.005);
+    pb.add(G.sph(8), bc, 0, 0.125, 0.05, 0.06, 0.055, 0.13);
+    pb.add(G.cyl(10), bc, 0, 0.2, -0.04, 0.07, 0.2, 0.085, -0.22, 0, 0);
+    pb.add(G.cyl(10), bright(bc, 0.8), 0, 0.31, -0.06, 0.074, 0.04, 0.088, -0.22, 0, 0);
+    for (let i = 0; i < 3; i++) pb.box(0.15, 0.018, 0.04, i % 2 ? g2 : '#18161F', 0, 0.14 + i * 0.055, 0.03 - i * 0.022, -0.22, 0, 0);
+    fillUV(pb.lists.body); out.ski = pb.geometry('body');
     pb = new PB(ci * 13 + 5); pb.jit = 0;   // pole: grip at y=0, tip at y=POLE_L
-    pb.cyl(0.024, 0.16, PAL.ink, 0, 0.06, 0, 0, 0, 0, 8); pb.tor(0.03, 0.008, PAL.ink, 0, -0.02, 0.0, 0, 0, 0, TAU, 8);
-    pb.cyl(0.011, POLE_L - 0.12, c1 === PAL.white ? PAL.steel : c1, 0, 0.12 + (POLE_L - 0.12) / 2, 0, 0, 0, 0, 6);
-    pb.tor(0.045, 0.01, c2, 0, POLE_L - 0.1, 0, PI / 2, 0, 0, TAU, 10); pb.cone(0.012, 0.05, PAL.steel, 0, POLE_L - 0.01, 0, PI, 0, 0, 5);
+    pb.cyl(0.022, 0.17, '#18161F', 0, 0.06, 0, 0, 0, 0, 8); pb.cyl(0.026, 0.02, g2, 0, -0.03, 0, 0, 0, 0, 8);
+    pb.tor(0.03, 0.006, '#18161F', 0, -0.02, 0.0, 0, 0, 0, TAU, 8);
+    pb.cyl(0.0105, POLE_L - 0.12, g1 === '#F6F7FB' ? PAL.steel : g1, 0, 0.12 + (POLE_L - 0.12) / 2, 0, 0, 0, 0, 6);
+    pb.cyl(0.012, 0.08, g2, 0, 0.5, 0, 0, 0, 0, 6);
+    pb.add(G.cyl(10), g2, 0, POLE_L - 0.1, 0, 0.05, 0.012, 0.05); pb.cone(0.012, 0.05, PAL.steel, 0, POLE_L - 0.01, 0, PI, 0, 0, 5);
     out.pole = pb.geometry('body');
   } else {
     // sled: low snow-racer. Origin on the ground, nose toward +z, seat around z -0.2, footrests at z +0.5, T-bar steering at z +0.38.
     pb = new PB(ci * 13 + 6); pb.jit = 0;
-    for (const sx of [-1, 1]) {   // twin rear runners
+    for (const sx of [-1, 1]) {
       pb.box(0.07, 0.03, 0.95, PAL.steel, sx * 0.22, 0.03, -0.22); pb.box(0.075, 0.012, 0.95, PAL.ink, sx * 0.22, 0.012, -0.22);
       pb.seg([sx * 0.22, 0.04, -0.62], [sx * 0.22, 0.2, -0.5], 0.025, PAL.metal, 5); pb.seg([sx * 0.22, 0.04, 0.12], [sx * 0.2, 0.2, 0.0], 0.025, PAL.metal, 5);
       pb.seg([sx * 0.22, 0.04, 0.25], [sx * 0.22, 0.09, 0.33], 0.02, PAL.steel, 5);
     }
-    // front steering ski
     pb.box(0.1, 0.03, 0.5, PAL.steel, 0, 0.03, 0.62); pb.seg([0, 0.04, 0.85], [0, 0.11, 0.93], 0.03, PAL.steel, 5);
     pb.seg([0, 0.05, 0.6], [0, 0.26, 0.5], 0.03, PAL.metal, 6);
-    // shell body: deck, raised side pods, curved nose, seat, tail spoiler
-    pb.add(G.box(), (x, y, z) => (Math.abs(x) > 0.38 ? c2 : c1), 0, 0.24, -0.05, 0.58, 0.07, 1.2);
-    for (const sx of [-1, 1]) { pb.add(G.cyl(10), c2, sx * 0.3, 0.28, -0.08, 0.06, 1.1, 0.06, PI / 2, 0, 0); pb.sph(0.06, c2, sx * 0.3, 0.28, 0.47, 1, 1, 1, 7); pb.sph(0.06, c2, sx * 0.3, 0.28, -0.63, 1, 1, 1, 7); }
-    pb.add(G.sph(14), (x, y, z) => (y > 0.3 ? c1 : c2), 0, 0.3, 0.52, 0.3, 0.14, 0.28, 0, 0, 0);
-    pb.add(G.sph(10), PAL.white, 0, 0.36, 0.6, 0.12, 0.05, 0.12, 0, 0, 0);
-    pb.box(0.36, 0.08, 0.42, PAL.ink, 0, 0.3, -0.24); pb.box(0.36, 0.16, 0.06, PAL.ink, 0, 0.36, -0.46, -0.2, 0, 0);
-    pb.box(0.6, 0.03, 0.14, c2, 0, 0.42, -0.66, 0.25, 0, 0); for (const sx of [-1, 1]) pb.box(0.03, 0.14, 0.12, c2, sx * 0.27, 0.35, -0.64);
-    for (const sx of [-1, 1]) pb.box(0.12, 0.03, 0.1, PAL.ink, sx * 0.17, 0.3, 0.5);   // footrests
-    // T-bar steering
-    pb.seg([0, 0.26, 0.5], [0, 0.5, 0.38], 0.025, PAL.ink, 6); pb.seg([-0.27, 0.5, 0.38], [0.27, 0.5, 0.38], 0.022, PAL.ink, 6);
-    for (const sx of [-1, 1]) pb.cyl(0.03, 0.1, c2, sx * 0.24, 0.5, 0.38, 0, 0, PI / 2, 8);
-    // tail lights (glow at night)
+    // shell deck with the signature top sheet, raised side pods, nose cone, seat, spoiler
+    const deck = new T.BoxGeometry(0.58, 0.07, 1.2, 6, 1, 12); prep(deck);
+    pb.cmode = 'quad'; const gd = pb.put(deck, (x, y, z) => (y < 0.02 ? g2 : '#FFFFFF'), new T.Vector3(0, 0.24, -0.05), new T.Quaternion(), new T.Vector3(1, 1, 1));
+    triUV(gd, (x, y, z) => y > 0.274, (x, y, z) => uvTop((z + 0.05) / 1.2 + 0.5, 0.5 - x / 0.58)); pb.cmode = 'tri';
+    for (const sx of [-1, 1]) { pb.add(G.cyl(10), g2, sx * 0.3, 0.28, -0.08, 0.06, 1.1, 0.06, PI / 2, 0, 0); pb.sph(0.06, g2, sx * 0.3, 0.28, 0.47, 1, 1, 1, 7); pb.sph(0.06, g2, sx * 0.3, 0.28, -0.63, 1, 1, 1, 7); }
+    pb.add(G.sph(10), (x, y, z) => (y > 0.1 ? g1 : g2), 0, 0.3, 0.52, 0.3, 0.14, 0.28, 0, 0, 0);
+    pb.add(G.sph(10), PAL.white, 0, 0.36, 0.62, 0.1, 0.04, 0.1, 0, 0, 0);
+    pb.box(0.36, 0.08, 0.42, '#18161F', 0, 0.3, -0.24); pb.box(0.36, 0.16, 0.06, '#18161F', 0, 0.36, -0.46, -0.2, 0, 0);
+    pb.box(0.6, 0.03, 0.14, g2, 0, 0.42, -0.66, 0.25, 0, 0); for (const sx of [-1, 1]) pb.box(0.03, 0.14, 0.12, g1, sx * 0.27, 0.35, -0.64);
+    for (const sx of [-1, 1]) pb.box(0.12, 0.03, 0.1, '#18161F', sx * 0.17, 0.3, 0.5);
+    pb.seg([0, 0.26, 0.5], [0, 0.5, 0.38], 0.025, '#18161F', 6); pb.seg([-0.27, 0.5, 0.38], [0.27, 0.5, 0.38], 0.022, '#18161F', 6);
+    for (const sx of [-1, 1]) pb.cyl(0.03, 0.1, g2, sx * 0.24, 0.5, 0.38, 0, 0, PI / 2, 8);
     pb.lit(() => { for (const sx of [-1, 1]) pb.box(0.08, 0.03, 0.02, '#FF4A3A', sx * 0.2, 0.42, -0.735, 0.25, 0, 0); });
+    fillUV(pb.lists.body);
     out.sled = pb.lists['body|g'] ? { body: pb.geometry('body'), glow: pb.geometry('body|g') } : { body: pb.geometry('body') };
   }
   for (const k in out) if (out[k] && out[k].computeBoundingSphere) out[k].computeBoundingSphere();
   if (out.sled) for (const k in out.sled) out.sled[k].computeBoundingSphere();
   return (_riderGeo[key] = out);
 }
+
 
 const _ik = { d: new T.Vector3(), b: new T.Vector3() };
 function ik(a, t, l1, l2, pole, mid, end) {
@@ -3226,8 +3623,9 @@ function makeRider(opts) {
   const geo = riderGeos(ci, kind);
   const root = new T.Group(); root.name = 'rider:' + ch.name;
   const rig = new T.Group(); root.add(rig); rig.scale.setScalar(ch.size || 1);
-  const M = g => { const m = new T.Mesh(g, riderMat); rig.add(m); return m; };
-  const torso = M(geo.torso); torso.rotation.order = 'YXZ';
+  const M = (g, mat) => { const m = new T.Mesh(g, mat || riderMat); rig.add(m); return m; };
+  const atlas = riderAtlasMat(ci);
+  const torso = M(geo.torso, atlas); torso.rotation.order = 'YXZ';
   const head = new T.Group(); head.position.y = geo.neck; head.rotation.order = 'YXZ'; torso.add(head);
   head.add(new T.Mesh(geo.head, riderMat));
   const faceMat = makeToon({ map: faceTexture(ci), uvXf: new T.Vector4(1, 0.5, 0, 0.5), vertexColors: false, grain: 0.2, bias: 0.3, rim: 0.5, cls: 1.0, fill: 0.8 });
@@ -3235,9 +3633,9 @@ function makeRider(opts) {
   head.add(new T.Mesh(geo.face, faceMat));
   const L = { uaA: M(geo.ua), faA: M(geo.fa), uaB: M(geo.ua), faB: M(geo.fa), thA: M(geo.th), shA: M(geo.sh), thB: M(geo.th), shB: M(geo.sh) };
   let board = null, skiA = null, skiB = null, poleA = null, poleB = null, sled = null;
-  if (kind === 'board') board = M(geo.board);
-  else if (kind === 'ski') { skiA = M(geo.ski); skiB = M(geo.ski); poleA = M(geo.pole); poleB = M(geo.pole); }
-  else { sled = new T.Group(); rig.add(sled); sled.add(new T.Mesh(geo.sled.body, riderMat)); if (geo.sled.glow) sled.add(new T.Mesh(geo.sled.glow, glowMat)); }
+  if (kind === 'board') board = M(geo.board, atlas);
+  else if (kind === 'ski') { skiA = M(geo.ski, atlas); skiB = M(geo.ski, atlas); poleA = M(geo.pole); poleB = M(geo.pole); }
+  else { sled = new T.Group(); rig.add(sled); sled.add(new T.Mesh(geo.sled.body, atlas)); if (geo.sled.glow) sled.add(new T.Mesh(geo.sled.glow, glowMat)); }
   if (!_shadowGeo) { _shadowGeo = new T.CircleGeometry(1, 20); _shadowMat = new T.MeshBasicMaterial({ color: PAL.deepShadow, transparent: true, opacity: 0.55, depthWrite: false, fog: true }); }
   const shadow = new T.Mesh(_shadowGeo, _shadowMat); shadow.rotation.x = -PI / 2; shadow.position.y = 0.03;
   shadow.scale.set(kind === 'board' ? 0.45 : kind === 'ski' ? 0.42 : 0.5, kind === 'board' ? 0.95 : 1.0, 1); shadow.layers.set(1); shadow.renderOrder = 2; root.add(shadow);
@@ -3271,7 +3669,7 @@ function makeRider(opts) {
       board.rotation.set(gs === 2 || gs === 3 ? tw : 0.05 * grab, 0, gs === 1 ? -0.3 * grab : gs === 0 ? 0.2 * grab : 0);
       board.rotation.x += Math.sin(t * 9) * 0.25 * flail; board.rotation.z += Math.cos(t * 8) * 0.2 * flail;
       board.updateMatrix();
-      const py = 0.88 - crouch * 0.2 - tuck * 0.3 + lift * 0.45 - wipe * 0.1;
+      const py = 0.88 + LEG_D - crouch * 0.2 - tuck * 0.3 + lift * 0.45 - wipe * 0.1;
       pel.set(-0.04 - crouch * 0.04 + lean * 0.05, py, 0);
       const yaw = PI / 2 - 0.42 - tuck * 0.2;
       torso.position.copy(pel);
@@ -3309,7 +3707,7 @@ function makeRider(opts) {
       if (wipe > 0) { skiA.rotation.y += 0.6 * wipe; skiB.rotation.y -= 0.4 * wipe; }
       skiA.updateMatrix(); skiB.updateMatrix();
       const pitch = 0.2 + crouch * 0.32 + tuck * 0.95 + grab * (gs === 3 ? 0.15 : 0.55) + flail * -0.1 - wipe * 0.35;
-      pel.set(lean * 0.06, 0.92 - crouch * 0.24 - tuck * 0.36 + grab * 0.08 - wipe * 0.1, -0.06 - crouch * 0.04 - tuck * 0.1);
+      pel.set(lean * 0.06, 0.92 + LEG_D - crouch * 0.24 - tuck * 0.36 + grab * 0.08 - wipe * 0.1, -0.06 - crouch * 0.04 - tuck * 0.1);
       torso.position.copy(pel);
       const twist = grab * (gs === 1 ? -0.35 : gs === 2 ? 0.3 : gs === 3 ? 0.55 : 0);
       torso.rotation.set(pitch, twist + Math.sin(t * 9) * 0.2 * flail, -lean * 0.22);
