@@ -376,13 +376,13 @@ const MACRO = [
 // crest: minimum convex radius (m) of the carved profile, so you only leave the ground off real lips
 const polPts = list => list.map(p => { const [x, z] = pol(p[0], p[1]); return p.length > 2 ? [x, z, p[2]] : [x, z]; });
 const TRAIL_DEFS = [
-  { id: 'main', name: 'Grand Tour', difficulty: 1, width: 40, surf: 6, smooth: 70, bankK: 14, minSlope: 0.05, crest: 240, color: '#C8372D',
+  { id: 'main', name: 'Grand Tour', difficulty: 1, width: 32, surf: 6, smooth: 70, bankK: 14, minSlope: 0.05, crest: 240, color: '#C8372D',
     from: 'summit', to: 'base', blurb: 'The groomed highway: off the deck, down Alpenglow Main Street, past The Yard to the Bottom Town finish.',
     pts: [[8, 112], [14, 280], [22, 440], [30, 600], [38, 760], [44, 900], [49, 1060], [48, 1200, 24], [47, 1320, 20], [46, 1460, 20], [46, 1580, 22], [43, 1720, 32], [36, 1860], [28, 1980], [20, 2100], [14, 2240], [11, 2400], [9, 2560], [6, 2700], [3, 2840], [1, 2980], [2, 3100], [2, 3180, 50]] },
-  { id: 'skyline', name: 'Cloud Nine Line', difficulty: 3, width: 32, surf: 6, smooth: 50, bankK: 10, minSlope: 0.06, crest: 200, color: '#F2C230',
+  { id: 'skyline', name: 'Cloud Nine Line', difficulty: 3, width: 28, surf: 6, smooth: 50, bankK: 10, minSlope: 0.06, crest: 200, color: '#F2C230',
     from: 'summit', to: 'base', blurb: 'Big air all the way down: the Cloud Nine kicker on the shoulder, then The Cannon at the end of The Yard.',
     pts: [[-6, 112], [-10, 300], [-13, 500], [-15, 680], [-15, 940], [-15, 1160], [-14, 1400], [-12, 1640], [-9, 1860], [-7, 2080], [-6, 2280], [-6, 2500], [-5, 2720], [-3, 2920], [-1, 3080], [1, 3170]] },
-  { id: 'halo', name: 'Halo Line', difficulty: 3, width: 30, surf: 6, smooth: 50, bankK: 10, minSlope: 0.06, crest: 200, color: '#FFE08A',
+  { id: 'halo', name: 'Halo Line', difficulty: 3, width: 26, surf: 6, smooth: 50, bankK: 10, minSlope: 0.06, crest: 200, color: '#FFE08A',
     from: 'summit', to: 'park', blurb: 'Straight down the north shoulder: the Halo Gap mega, then right into the top of The Yard.',
     pts: [[1, 112], [2, 320], [3, 560], [4, 800], [5, 1040], [5, 1260], [4, 1480], [3, 1680], [4, 1820]] },
   { id: 'park', name: 'Yard Line', difficulty: 2, width: 26, surf: 6, smooth: 36, bankK: 10, minSlope: 0.05, crest: 140, color: '#E58C76',
@@ -394,10 +394,10 @@ const TRAIL_DEFS = [
   { id: 'rooftop', name: 'Chimney Sweep', difficulty: 2, width: 16, surf: 6, smooth: 26, bankK: 10, minSlope: 0.04, crest: 120, color: '#B8743F',
     from: 'village', to: 'park', blurb: 'Behind Main Street: house gaps over the alpine roofs and a long flat rail.',
     pts: [[57, 1080], [59, 1220], [60, 1360], [59, 1500], [57, 1640], [52, 1760], [44, 1850]] },
-  { id: 'glacier', name: 'Skyfall Glacier', difficulty: 2, width: 30, surf: 2, smooth: 60, bankK: 12, minSlope: 0.06, crest: 200, color: '#6FB3D9',
+  { id: 'glacier', name: 'Skyfall Glacier', difficulty: 2, width: 26, surf: 2, smooth: 60, bankK: 12, minSlope: 0.06, crest: 200, color: '#6FB3D9',
     from: 'summit', to: 'canyon', blurb: 'Fast blue ice between the seracs, round the Serac Knob and down into the head of Slush Gulch.',
     pts: [[70, 112], [72, 300], [76, 480], [82, 640], [88, 780], [91, 900], [91, 1000], [90, 1060]] },
-  { id: 'ridge', name: 'Signal Ridge', difficulty: 2, width: 34, surf: 6, smooth: 60, bankK: 12, minSlope: 0.05, crest: 220, color: '#4E8F8C',
+  { id: 'ridge', name: 'Signal Ridge', difficulty: 2, width: 28, surf: 6, smooth: 60, bankK: 12, minSlope: 0.05, crest: 220, color: '#4E8F8C',
     from: 'summit', to: 'base', blurb: 'Along the Big Ear Array crest between the giant dishes, then the Big Ear Launch off the end of the ridge.',
     pts: [[112, 112], [120, 320], [128, 540], [134, 740], [137, 940], [140, 1160], [141, 1360], [140, 1560], [140, 1760], [140, 1920], [139, 2120], [136, 2320], [130, 2520], [123, 2720], [116, 2920], [111, 3110]] },
   { id: 'gulch', name: 'Slush Gulch Rush', difficulty: 2, width: 22, surf: 3, smooth: 40, bankK: 16, minSlope: 0.04, crest: 160, color: '#E07B39',
@@ -406,22 +406,22 @@ const TRAIL_DEFS = [
   { id: 'quarry', name: 'Quarry Line', difficulty: 2, width: 24, surf: 3, smooth: 50, bankK: 12, minSlope: 0.05, crest: 160, color: '#8E7A6A',
     from: 'array', to: 'base', blurb: 'Off the Sunside Traverse and down the stepped quarry: terrace hips, ledge drops and under the tipple bridge.',
     pts: [[116, 1620], [117, 1800], [118, 1980], [119, 2160], [120, 2340], [121, 2520], [120, 2700], [119, 2880], [118, 3040], [117, 3140]] },
-  { id: 'pratfall', name: 'Razorback Freeride', difficulty: 3, width: 28, surf: 1, smooth: 36, bankK: 8, minSlope: 0.06, crest: 160, color: '#2B1B17',
+  { id: 'pratfall', name: 'Razorback Freeride', difficulty: 3, width: 26, surf: 1, smooth: 36, bankK: 8, minSlope: 0.06, crest: 160, color: '#2B1B17',
     from: 'summit', to: 'base', blurb: 'Powder between the twin couloirs, the Razorback mega kicker, then the Knife Edge cliff drop.',
     pts: [[186, 112], [185, 300], [186, 520], [187, 740], [186, 940], [186, 1120], [186, 1300], [186, 1480], [185, 1680], [186, 1860], [187, 2040], [189, 2240], [192, 2480], [196, 2720], [200, 2920], [203, 3110]] },
   { id: 'tinsel', name: 'Pinecrest Glades', difficulty: 2, width: 16, surf: 0, smooth: 28, bankK: 12, minSlope: 0.04, crest: 140, color: '#3F7D5C',
     from: 'summit', to: 'base', blurb: 'Off the summit into tight glades, stump jumps, ducking under the timber railway trestle.',
     pts: [[224, 112, 28], [226, 320, 28], [229, 560, 26], [233, 800, 22], [235, 1040, 18], [233, 1240, 14], [229, 1440, 14], [231, 1640, 14], [236, 1840, 14], [234, 2040, 14], [229, 2240, 14], [231, 2440, 14], [235, 2640, 14], [237, 2860, 16], [238, 3100, 20]] },
-  { id: 'turbine', name: 'Turbine Ridge', difficulty: 2, width: 30, surf: 6, smooth: 60, bankK: 12, minSlope: 0.05, crest: 220, color: '#9FB3C8',
+  { id: 'turbine', name: 'Turbine Ridge', difficulty: 2, width: 26, surf: 6, smooth: 60, bankK: 12, minSlope: 0.05, crest: 220, color: '#9FB3C8',
     from: 'summit', to: 'base', blurb: 'Ride the spine of the west spur under the spinning wind turbines, then the Turbine Launch.',
     pts: [[246, 230], [249, 480], [251, 760], [252, 1040], [252, 1320], [252, 1600], [252.5, 1880], [253, 2160], [254, 2440], [255, 2720], [256, 2960], [256, 3140]] },
-  { id: 'culdesac', name: 'Cul-de-Sac Cruise', difficulty: 1, width: 32, surf: 6, smooth: 60, bankK: 14, minSlope: 0.05, crest: 240, color: '#D9A933',
+  { id: 'culdesac', name: 'Cul-de-Sac Cruise', difficulty: 1, width: 28, surf: 6, smooth: 60, bankK: 14, minSlope: 0.05, crest: 240, color: '#D9A933',
     from: 'summit', to: 'base', blurb: 'Long cruiser down the west face into the Hills: street gaps, picket fences, past the downed blimp.',
     pts: [[268, 112], [270, 320], [272, 560], [274, 800], [277, 1040], [279, 1280], [277, 1520], [274, 1760], [273, 1960], [275, 2160], [278, 2360], [277, 2560], [274, 2760], [272, 2960], [271, 3184]] },
   { id: 'chutes', name: 'Cornice Chutes', difficulty: 3, width: 20, surf: 1, smooth: 30, bankK: 8, minSlope: 0.08, crest: 120, color: '#7E8FB8',
     from: 'summit', to: 'bowl', blurb: 'Off the cornice, between the rock ribs, under the frozen falls into Icicle Bowl.',
     pts: [[300, 112], [299, 260], [297, 420], [298, 580], [303, 740], [309, 900], [315, 1040]] },
-  { id: 'icicle', name: 'Icicle Plunge', difficulty: 2, width: 30, surf: 6, smooth: 64, bankK: 16, minSlope: 0.05, crest: 220, color: '#3E7CC4',
+  { id: 'icicle', name: 'Icicle Plunge', difficulty: 2, width: 26, surf: 6, smooth: 64, bankK: 16, minSlope: 0.05, crest: 220, color: '#3E7CC4',
     from: 'summit', to: 'lake', blurb: 'Down the middle of Icicle Bowl, through the Ice Cave slot and out onto Frostbite Lake.',
     pts: [[332, 112], [328, 300], [324, 520], [320, 740], [318, 960], [321, 1180], [323, 1380], [322, 1540, 16], [320, 1700, 12], [320, 1840, 14], [322, 1980], [324, 2180], [322, 2400], [320, 2620], [319, 2800], [320, 2980], [320, 3140]] },
   // linking traverses / cat-tracks
@@ -811,6 +811,114 @@ function applyPad(p) {
   });
 }
 
+// ------------------------------------------------------------------ v8 course features (SSX-style): sculpted after the trails
+// Every feature lives in a trail's own frame (s along the centre line, v across it; v > 0 = side(q, +off)).
+// visit every live node within maxOff of the trail between s0 and s1: fn(c, x, z, s, v, q) where q = pathAt at s
+function forPathBand(Pth, s0, s1, maxOff, fn) {
+  s0 = clamp(s0, 0, Pth.len); s1 = clamp(s1, 0, Pth.len); if (s1 - s0 < 1) return;
+  const n = Math.max(2, Math.ceil((s1 - s0) / 3)), Q = [];
+  for (let k = 0; k <= n; k++) Q.push(pathAt(Pth, lerp(s0, s1, k / n)));
+  let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+  for (const q of Q) { x0 = Math.min(x0, q.x); z0 = Math.min(z0, q.z); x1 = Math.max(x1, q.x); z1 = Math.max(z1, q.z); }
+  forBox(x0 - maxOff, z0 - maxOff, x1 + maxOff, z1 + maxOff, (c, x, z) => {
+    let bd = 1e18, bk = -1, bt = 0;
+    for (let k = 0; k < n; k++) {
+      const a = Q[k], b = Q[k + 1], ex = b.x - a.x, ez = b.z - a.z, l2 = ex * ex + ez * ez || 1e-6;
+      const t = clamp(((x - a.x) * ex + (z - a.z) * ez) / l2, 0, 1), qx = a.x + ex * t - x, qz = a.z + ez * t - z, d = qx * qx + qz * qz;
+      if (d < bd) { bd = d; bk = k; bt = t; }
+    }
+    if (bd > maxOff * maxOff) return;
+    const a = Q[bk], b = Q[bk + 1], s = lerp(a.s, b.s, bt);
+    // ignore nodes beyond the ends (perpendicular foot clamped at an end)
+    if ((bk === 0 && bt <= 0 && s0 > 0.5) || (bk === n - 1 && bt >= 1 && s1 < Pth.len - 0.5)) {
+      const q = bt <= 0 ? a : b, along = (x - q.x) * q.dx + (z - q.z) * q.dz;
+      if (Math.abs(along) > 0.5) return;
+    }
+    const dx = lerp(a.dx, b.dx, bt), dz = lerp(a.dz, b.dz, bt), qx = lerp(a.x, b.x, bt), qz = lerp(a.z, b.z, bt);
+    const v = (x - qx) * dz - (z - qz) * dx;
+    fn(c, x, z, s, v, a);
+  });
+}
+const mark = (c, surf) => { TW[c] = 1; if (CLR[c] > -2) CLR[c] = -2; if (surf != null) SURF[c] = surf; };
+// rollers: a smooth cosine bump right across the trail (never a launcher: gentle crest, max face ~20 deg)
+function applyRoller(f) {
+  const Pth = PATHS[f.trail];
+  forPathBand(Pth, f.s - f.L, f.s + f.L, f.hw + 10, (c, x, z, s, v) => {
+    const u = (s - f.s) / f.L; if (Math.abs(u) >= 1) return;
+    const lat = 1 - ss(f.hw, f.hw + 10, Math.abs(v));
+    if (lat <= 0) return;
+    H[c] += f.H * 0.5 * (1 + Math.cos(Math.PI * u)) * lat;
+    if (lat > 0.5) mark(c);
+  });
+}
+// banks: wall rides (one side) and snow-shed tunnels (both sides, near vertical). profile across from the wall foot e = |v| - inset:
+// quarter circle of radius R up to height H, flat top of width top, then a back slope of width back. Ends taper over tap metres.
+function bankY(f, e) {
+  if (e <= 0) return 0;
+  const R = f.R, Hh = f.H, eH = Hh < R ? Math.sqrt(R * R - (R - Hh) * (R - Hh)) : R;
+  if (e < eH) return Math.min(Hh, R - Math.sqrt(Math.max(0, R * R - e * e)));
+  const eb = eH + f.top; return e <= eb ? Hh : Hh * (1 - ss(eb, eb + f.back, e));
+}
+function applyBank(f) {
+  const Pth = PATHS[f.trail], tap = f.tap || 14, reach = f.inset + f.R + f.top + f.back + 2, eTop = (f.H < f.R ? Math.sqrt(f.R * f.R - (f.R - f.H) ** 2) : f.R) + f.top;
+  const t0 = f.tap0 === 0 ? 0 : tap, t1 = f.tap1 === 0 ? 0 : tap, sd0 = f.seed || 0;
+  forPathBand(Pth, f.s0 - t0, f.s1 + t1, reach + 2, (c, x, z, s, v) => {
+    const sd = v >= 0 ? 1 : -1; if (!f.both && sd !== f.side) return;
+    const along = (t0 ? ss(f.s0 - t0, f.s0, s) : 1) * (t1 ? ss(f.s1 + t1, f.s1, s) : 1); if (along <= 0) return;
+    const vary = f.berm ? 1 + 0.28 * Math.sin(s / 23 + sd0) + 0.12 * Math.sin(s / 9.3 + sd0 * 2) : 1;
+    const e = Math.abs(v) - f.inset; if (e <= 0) return;
+    const y = bankY(f, e) * along * vary; if (y <= 0.02) return;
+    H[c] += y;
+    if (e < eTop + 2) { if (f.berm) { TW[c] = Math.max(TW[c], 0.7); if (CLR[c] > -1) CLR[c] = -1; } else mark(c, f.surf != null ? f.surf : 6); }
+    else if (CLR[c] > 0) CLR[c] = 0;
+  });
+}
+// spine: a long rounded ridge down the middle of a trail, splitting it into two lanes (transfer / spine rail)
+function applySpine(f) {
+  const Pth = PATHS[f.trail], tap = 14;
+  forPathBand(Pth, f.s0 - tap, f.s1 + tap, Math.abs(f.off) + f.hw + 4, (c, x, z, s, v) => {
+    const along = ss(f.s0 - tap, f.s0, s) * ss(f.s1 + tap, f.s1, s); if (along <= 0) return;
+    const d = Math.abs(v - f.off); if (d >= f.hw) return;
+    H[c] += f.H * 0.5 * (1 + Math.cos(Math.PI * d / f.hw)) * along; mark(c);
+  });
+}
+// trench: dug across the trail between a gap kicker's lip and its landing (u0..u1 along the kicker heading)
+function applyTrench(f) {
+  const s = Math.sin(f.hd), co = Math.cos(f.hd), hw = f.w / 2, R = f.u1 + hw + 12;
+  forBox(f.x - R, f.z - R, f.x + R, f.z + R, (c, x, z) => {
+    const dx = x - f.x, dz = z - f.z, u = dx * s + dz * co, v = Math.abs(dx * co - dz * s);
+    if (u < f.u0 - 6 || u > f.u1 + 6 || v > hw + 8) return;
+    const k = ss(f.u0 - 5, f.u0 + 1, u) * ss(f.u1 + 5, f.u1 - 1, u) * (1 - ss(hw, hw + 8, v));
+    H[c] -= f.D * k; if (k > 0.3) mark(c);
+  });
+}
+// pillows / lumps: rounded snow mounds (off the main line in freeride zones)
+function applyLump(f) {
+  const R = f.r;
+  forBox(f.x - R, f.z - R, f.x + R, f.z + R, (c, x, z) => {
+    const d = hyp(x - f.x, z - f.z) / R; if (d >= 1) return;
+    H[c] += f.H * Math.pow(1 - d * d, 1.6); if (CLR[c] > 1) CLR[c] = 1;
+  });
+}
+// ribs and gullies: the spur-and-gully texture of a real mountain face, radial and gently curving, faded where a trail runs
+// over them so you only ever get cut banks and natural side walls, never a wall across a run
+function applyRib(f) {
+  const att = f.att, step = 20, seg = 160;
+  for (let ra = f.r0; ra < f.r1; ra += seg) {
+    const rb = Math.min(f.r1, ra + seg); let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+    for (const rr of [ra, rb]) { const t = (rr - f.r0) / (f.r1 - f.r0), ac = f.a + f.bend * t * t * (3 - 2 * t) + f.wig * Math.sin(t * 9 + f.a), da = (f.w + 4) / rr / D2R; for (const aa of [ac - da, ac, ac + da]) { const [x, z] = pol(aa, rr); x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); } }
+    forBox(x0 - 8, z0 - 8, x1 + 8, z1 + 8, (c, x, z) => {
+      const r = Math.sqrt(x * x + z * z); if (r < ra || r >= rb) return;
+      const t = (r - f.r0) / (f.r1 - f.r0), ac = f.a + f.bend * t * t * (3 - 2 * t) + f.wig * Math.sin(t * 9 + f.a);
+      const d = Math.abs(adiff(azOf(x, z), ac)) * D2R * r; if (d >= f.w) return;
+      const a = att[clamp(Math.round((r - f.r0) / step), 0, att.length - 1)]; if (a <= 0) return;
+      const env = ss(f.r0, f.r0 + 260, r) * ss(f.r1, f.r1 - 340, r); if (env <= 0) return;
+      const k = 0.5 * (1 + Math.cos(Math.PI * d / f.w));
+      H[c] += f.h * Math.pow(k, f.p || 1) * env * a * (0.8 + 0.2 * vnoise(x / 90, z / 90, 61));
+    });
+  }
+}
+
 // ------------------------------------------------------------------ authored data containers
 const PATHS = {}, ROADS = {}, CANYONS = {};
 const SETPIECES = [];      // kickers / megas / pipe / qp / cliffs applied after trails
@@ -830,8 +938,9 @@ const faceTo = (x, z, tx, tz) => Math.atan2(-(tx - x), -(tz - z));
 const faceUp = (x, z) => faceTo(x, z, 0, 0);
 const PHASH = new Map(), PHC = 32; let PMAXC = 3;
 const hkey = (i, j) => (i + 2000) * 8192 + (j + 2000);
+let COURSE_MODE = false;
 function P(type, x, z, rot, opts, extra) {
-  const p = Object.assign({ type, x, z, rot: rot || 0, opts: opts || {}, pad: 0, clear: 3, dy: 0 }, extra || {}); PROPS.push(p);
+  const p = Object.assign({ type, x, z, rot: rot || 0, opts: opts || {}, pad: 0, clear: 3, dy: 0, course: COURSE_MODE }, extra || {}); PROPS.push(p);
   const k = hkey(Math.floor(x / PHC), Math.floor(z / PHC)); let a = PHASH.get(k); if (!a) PHASH.set(k, a = []); a.push(p); PMAXC = Math.max(PMAXC, p.clear || 3);
   return p;
 }
@@ -860,8 +969,11 @@ function nearTrail(x, z, margin, skip) {
   }
   return false;
 }
-function nearRoad(x, z, margin) {
-  for (const id in ROADS) { const R = ROADS[id]; for (let i = 0; i < R.n; i += 2) { const w = R.E[0][i] / 2 + margin; if ((R.X[i] - x) ** 2 + (R.Z[i] - z) ** 2 < w * w) return true; } }
+let RHASH = null; const RHC = 64;
+function nearRoad(x, z, margin, skipOnTrail) {
+  if (!RHASH) { RHASH = new Map(); for (const id in ROADS) { const R = ROADS[id], on = !!(ROAD_DEFS.find(r => r.id === id) || {}).onTrail; for (let i = 0; i < R.n; i += 2) { const k = hkey(Math.floor(R.X[i] / RHC), Math.floor(R.Z[i] / RHC)); let a = RHASH.get(k); if (!a) RHASH.set(k, a = []); a.push(R.X[i], R.Z[i], R.E[0][i] / 2, on ? 1 : 0); } } }
+  const Rr = margin + 30, i0 = Math.floor((x - Rr) / RHC), i1 = Math.floor((x + Rr) / RHC), j0 = Math.floor((z - Rr) / RHC), j1 = Math.floor((z + Rr) / RHC);
+  for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const a = RHASH.get(hkey(i, j)); if (!a) continue; for (let k = 0; k < a.length; k += 4) { if (skipOnTrail && a[k + 3]) continue; const w = a[k + 2] + margin, dx = a[k] - x, dz = a[k + 1] - z; if (dx * dx + dz * dz < w * w) return true; } }
   for (const p of ROAD_PADS) if (hyp(p.x - x, p.z - z) < p.r + margin) return true;
   return false;
 }
@@ -1148,14 +1260,9 @@ function authorProps() {
   { const p = PA('ferris_wheel', -20, 2180, (-20 + 90) * D2R, { seed: 1300 }, { pad: 16, clear: 22, landmark: 'The Sky Wheel' }); p.beacon = '#F2C230'; }
   for (const [a, r, s] of [[14, 1900, 1.2], [-14, 1960, 0.9], [24, 2480, 1.1], [-12, 2360, 1], [15, 2300, 0.9], [-17, 2500, 1]])
     { const [x, z] = pol(a, r); if (freeSpot(x, z, 14)) P('circus_tent', x, z, faceTo(x, z, ...pol(0, 2200)), { seed: (x | 0) + (z | 0), scale: s, variant: k2(a) }, { pad: 14, clear: 15 }); }
-  for (const f of SETPIECES) if (f.t === 'kicker' && f.H >= 2.5) P('kicker_deco', f.x - Math.sin(f.hd) * f.L / 2, f.z - Math.cos(f.hd) * f.L / 2, f.hd, { seed: f.z | 0, variant: Math.abs(f.z | 0) % 2, width: f.w + 1, length: f.L, height: f.H }, { clear: 0, noCollide: true, onKicker: f });
+  for (const f of SETPIECES) if (f.t === 'kicker' && f.H >= 2.5 && !f.natural) P('kicker_deco', f.x - Math.sin(f.hd) * f.L / 2, f.z - Math.cos(f.hd) * f.L / 2, f.hd, { seed: f.z | 0, variant: Math.abs(f.z | 0) % 2, width: f.w + 1, length: f.L, height: f.H }, { clear: 0, noCollide: true, onKicker: f });
   for (const f of SETPIECES) if (f.t === 'mega') P(ARTHAS('mega_kicker_deco') ? 'mega_kicker_deco' : 'kicker_deco', f.x, f.z, f.hd, { seed: f.x | 0, variant: 0, width: f.w + 2, length: f.L, height: f.Hk, text: f.name.toUpperCase() }, { clear: 0, noCollide: true, onMega: f });
-  // Rail Garden: a lane of rails and boxes
-  { const RG = PATHS.rails; let k = 0;
-    for (let s = 70; s < RG.len - 60; s += 46, k++) {
-      const q = pathAt(RG, s), off = (k % 3 - 1) * 6, [x, z] = side(q, off), type = k % 2 ? 'rail_candy' : 'rail_flat';
-      P(type, x, z, q.hd, { length: 12 + (k % 3) * 4 }, { clear: 1 });
-    } }
+  // Rail Garden: v8 lays it as a course (see COURSES.rails)
   for (const [a, r, len, type] of [[-1, 2430, 16, 'rail_flat'], [1.2, 2464, 16, 'rail_candy'], [0, 2524, 22, 'rail_flat'], [3.5, 2480, 14, 'rail_candy'], [7, 2060, 14, 'rail_flat'], [7, 2180, 16, 'rail_candy']]) {
     const [x, z] = pol(a, r); if (!nearTrail(x, z, 1, ['park', 'main', 'rails'])) P(type, x, z, a * D2R, { length: len }, { clear: 1 });
   }
@@ -1225,15 +1332,7 @@ function authorProps() {
   // ===== landmark snowman near the gondola line
   PA('snowman', 30, 760, null, { seed: 2001, scale: 5 }, { clear: 10, landmark: 'Big Frosty' });
   // ===== trail marker poles and snow fences on fast bends
-  const markerCol = { main: '#C8372D', ridge: '#4E8F8C', icicle: '#3E7CC4', tinsel: '#3F7D5C', chutes: '#2B1B17', pratfall: '#2B1B17', culdesac: '#D9A933', skyline: '#F2C230', halo: '#F2C230', glacier: '#3E7CC4', turbine: '#9FB3C8', quarry: '#8E7A6A', eastcat: '#E8413C', westcat: '#8E9B4A', jester: '#6FB3D9', highroad: '#E8413C', cloudroad: '#8E9B4A', lowline: '#E3A93B' };
-  for (const id in markerCol) {
-    const Pth = PATHS[id];
-    for (let s = 60, k = 0; s < Pth.len - 30; s += id === 'tinsel' ? 90 : 190, k++) {
-      const q = pathAt(Pth, s), sd = k % 2 ? 1 : -1, [x, z] = side(q, sd * (q.w / 2 + 3));
-      if (hyp(x, z) < 130 || nearRoad(x, z, 6) || nearCanyon(x, z, 2) || nearProp(x, z, 6) || nearTrail(x, z, 1, [id])) continue;
-      P('flag', x, z, q.hd, { seed: 3000 + k, color: markerCol[id], variant: 1 }, { clear: 1, marker: id });
-    }
-  }
+  // trail edges: v8 marks every run with continuous edge poles (dressCourses)
   for (const id of ['main', 'ridge', 'culdesac', 'icicle', 'turbine', 'halo']) {
     const Pth = PATHS[id];
     for (let s = 60; s < Pth.len - 60; s += 14) {
@@ -1284,6 +1383,418 @@ const SCATTER_REGIONS = [
 ];
 // the forest belt in the valley and on the rim hills, all the way round
 const BELT = { r0: 3260, r1: 3800, step: 24, types: [['pine', 3], ['pine_snowy', 3], ['dead_tree', 0.2]], scale: [1.1, 2], margin: 7, maxSlope: 1.1 };
+
+// ------------------------------------------------------------------ v8 COURSES (SSX On Tour style)
+// Every run is a designed course: a hand-written sequence of hits laid along the trail at an arcade rhythm (something to
+// hit every ~3-5 s at speed), alternate lines that split off and rejoin, section identities with their own dressing, a
+// clearly marked edge, and sculpted natural terrain around it. Feature tokens:
+//   RO rollers | K1 K2 K3 kickers | H< H> hips | W< W> wall rides | SP spine + spine rail | GAP gap over a trench
+//   TUN snow-shed tunnel | BUS CNT CAR half-buried ride-on boxes | BX box | RD down rail (RD2 pair) | RK kinked rail
+//   RB rainbow rail | RL long rail | LOG log / pipe rail | GAN gantry (ride under) | CYD container corridor
+//   BST boost pad + ring line | LIP wind lip | DROP ledge drop | PIL pillow field beside the run
+// A trailing < or > picks the lane (left / right); mirrored on every second pass through the sequence.
+
+// ---- alternate lines: split off a parent run and rejoin it further down
+const ALT_DEFS = [
+  { id: 'gondola_cut', name: 'Gondola Cut', parent: 'main', r0: 560, r1: 1040, side: -1, off: 62, width: 22, difficulty: 2, theme: 'park', color: '#FF8A3D',
+    blurb: 'Rail line under the gondola: down rails, a kinked rail and a rainbow, back into the Grand Tour above the village.', seq: ['RD<', 'RK>', 'BX<', 'RB>', 'RD2', 'RL<'], gap: 34 },
+  { id: 'container_yard', name: 'Container Yard', parent: 'main', r0: 2560, r1: 3000, side: 1, off: 64, width: 24, difficulty: 2, theme: 'industrial', color: '#4E8F8C',
+    blurb: 'Through the stacked containers above Bottom Town: container boxes, a corridor and the Bus Gap.', seq: ['CYD', 'CNT', { k: 'GAP', name: 'Bus Gap', fill: 'bus' }, 'RD>', 'CNT'], gap: 40 },
+  { id: 'cloud_gap', name: 'Gap Alley', parent: 'skyline', r0: 1420, r1: 1960, side: -1, off: 60, width: 24, difficulty: 3, theme: 'park', color: '#F2C230',
+    blurb: 'A string of gaps beside the Cloud Nine Line: trench gaps, a step-down and a hip back in.', seq: [{ k: 'GAP', name: 'Cloud Gap', fill: 'containers' }, 'RO', { k: 'GAP', name: 'Double Trouble', fill: 'none' }, 'H>'], gap: 46 },
+  { id: 'dish_garden', name: 'Dish Garden', parent: 'ridge', r0: 2200, r1: 2760, side: 1, off: 66, width: 24, difficulty: 2, theme: 'industrial', color: '#6FB3D9',
+    blurb: 'Off the end of Signal Ridge through the maintenance yard: pipes, boxes and the cable-trench gap.', seq: ['GAN', 'LOG>', 'CNT', 'RK<', { k: 'GAP', name: 'Cable Trench', fill: 'pipes' }, 'BX>'], gap: 36 },
+  { id: 'service_tunnel', name: 'Service Tunnel', parent: 'turbine', r0: 1560, r1: 2080, side: -1, off: 62, width: 22, difficulty: 2, theme: 'industrial', color: '#9FB3C8',
+    blurb: 'Under the wind farm: through the service tunnel, out across the pipe rails and back onto Turbine Ridge.', seq: ['RD>', { k: 'TUN', name: 'Service Tunnel', len: 90 }, 'LOG<', 'W>', 'BX<'], gap: 36 },
+  { id: 'backyards', name: 'Backyard Line', parent: 'culdesac', r0: 2180, r1: 2700, side: 1, off: 60, width: 22, difficulty: 2, theme: 'suburb', color: '#E58C76',
+    blurb: 'Fence rails, buried cars and the pool-to-garage gap behind the houses.', seq: ['RL<', 'CAR', { k: 'GAP', name: 'Garage Gap', fill: 'cars' }, 'RD>', 'CAR'], gap: 34 },
+  { id: 'ice_wall', name: 'Ice Wall', parent: 'icicle', r0: 2000, r1: 2520, side: -1, off: 62, width: 24, difficulty: 3, theme: 'ice', color: '#BFE6F2',
+    blurb: 'Blue-ice walls on both sides: wall ride left, wall ride right, then a spine over the moraine.', seq: ['W<', 'W>', 'SP', 'W<', 'K2'], gap: 30 },
+  { id: 'pillow_line', name: 'Pillow Line', parent: 'pratfall', r0: 2240, r1: 2760, side: 1, off: 58, width: 24, difficulty: 3, surf: 1, theme: 'backcountry', color: '#7E8FB8',
+    blurb: 'Deep powder pillows, a wind lip and a ledge drop beside the Razorback Freeride.', seq: ['PIL', 'LIP', 'DROP', 'PIL', 'LIP'], gap: 40 },
+  { id: 'log_run', name: 'Log Run', parent: 'tinsel', r0: 1880, r1: 2380, side: -1, off: 44, width: 14, difficulty: 2, surf: 0, theme: 'forest', color: '#8A5A3B',
+    blurb: 'Tight tree line with log rails, berms and a stump drop.', seq: ['LOG', 'W>', 'LOG<', 'W<', 'K1'], gap: 30 },
+  { id: 'serac_slot', name: 'Serac Slot', parent: 'glacier', r0: 300, r1: 720, side: 1, off: 50, width: 22, difficulty: 3, surf: 2, theme: 'ice', color: '#6FB3D9',
+    blurb: 'Between the seracs: ice walls and a serac gap.', seq: ['W>', { k: 'GAP', name: 'Serac Gap', fill: 'ice' }, 'W<'], gap: 30 },
+  { id: 'quarry_cut', name: 'Conveyor Line', parent: 'quarry', r0: 2000, r1: 2460, side: -1, off: 52, width: 20, difficulty: 2, surf: 3, theme: 'industrial', color: '#8E7A6A',
+    blurb: 'Under the old conveyor: pipe rails, an ore-cart box and a container corridor.', seq: ['LOG>', 'CYD', 'BX<', 'CNT'], gap: 34 },
+];
+for (const a of ALT_DEFS) {
+  const par = TRAIL_DEFS.find(t => t.id === a.parent);
+  TRAIL_DEFS.push(Object.assign({ surf: par.surf, smooth: 36, bankK: 10, minSlope: 0.05, crest: 160, from: par.from, to: par.to, alt: true }, a));
+}
+// alternate line centre line: the parent offset sideways with smooth split / rejoin ramps
+function altXZ(t) {
+  const Pp = PATHS[t.parent], s0 = sAtR(Pp, t.r0), s1 = sAtR(Pp, t.r1), L = s1 - s0, ramp = Math.min(170, L * 0.32), out = [];
+  const sm = x => { x = clamp(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
+  for (let k = 0, n = Math.ceil(L / 14); k <= n; k++) {
+    const s = s0 + L * k / n, q = pathAt(Pp, s), o = t.side * t.off * sm((s - s0) / ramp) * sm((s1 - s) / ramp);
+    out.push([q.x + q.dz * o, q.z - q.dx * o]);
+  }
+  t.s0p = s0; t.s1p = s1; t.ramp = ramp;
+  return out;
+}
+
+// ---- course scripts for every run (gap = metres of open snow between one hit's footprint and the next)
+const COURSES = {
+  main: { gap: 62, theme: 'resort', lights: 1, sections: [[112, 'Summit Deck', 'resort'], [640, 'Gondola Bowl', 'resort'], [1180, 'Alpenglow Main Street', 'village'], [1640, 'Yard Run', 'park'], [2320, 'Bottom Town Sprint', 'resort']],
+    seq: ['K2', 'RO', 'RD2', 'W>', 'K1', 'GAN', 'BX<', 'H>', 'RO', 'K3', 'RK<', 'W<', 'BUS', 'RB>', 'SP', 'K2', 'CNT', { k: 'TUN', name: 'Gondola Snowshed', len: 80 }, 'BST', 'RL>', { k: 'GAP', name: 'Big Dig', fill: 'bus' }] },
+  skyline: { gap: 70, theme: 'park', lights: 1, sections: [[112, 'Cloud Nine Drop', 'backcountry'], [1000, 'Cloud Nine Shoulder', 'park'], [2000, 'Cannon Run-in', 'park']],
+    seq: ['K3', 'RO', 'H>', 'K2', 'RL<', 'W>', 'K3', 'H<', 'RO', 'BST', 'RD2'] },
+  halo: { gap: 70, theme: 'park', sections: [[112, 'Halo Drop', 'backcountry'], [900, 'Halo Shoulder', 'park']], seq: ['K2', 'RO', 'H<', 'K3', 'RD>', 'W<', 'BX>'] },
+  park: { gap: 20, theme: 'park', lights: 1, seq: ['RK<', 'BX>', 'RB<', 'RD>'] },
+  rails: { gap: 16, theme: 'park', lights: 1, start: 40, seq: ['RD<', 'RK>', 'BX<', 'RB>', 'RL<', 'BX>', 'RK<', 'RD2', 'RB<', 'BUS'] },
+  glacier: { gap: 56, theme: 'ice', sections: [[112, 'Skyfall Glacier', 'ice']], seq: ['K2', 'W>', 'RO', 'H<', 'W<', 'RO', 'K1'] },
+  ridge: { gap: 60, theme: 'industrial', lights: 1, sections: [[112, 'Signal Ridge', 'backcountry'], [820, 'The Array', 'industrial'], [2000, 'Relay Yard', 'industrial']],
+    seq: ['GAN', 'K2', 'RD2', 'CNT', 'W>', 'RO', 'K3', 'BX<', 'CYD', 'H>', 'RK>', { k: 'TUN', name: 'Dish Tunnel', len: 80 }, 'RO', 'BUS', 'K2', 'RB<', 'W<'] },
+  gulch: { gap: 52, theme: 'canyon', canyonOk: 1, sections: [[1060, 'Slush Gulch', 'canyon']], seq: ['RO', 'LOG', 'K1', 'BUS', 'RD>', 'RO', { k: 'TUN', name: 'Mine Tunnel', len: 70, mine: 1 }, 'LOG<', 'K2'] },
+  quarry: { gap: 52, theme: 'industrial', lights: 1, sections: [[1620, 'Ironside Quarry', 'industrial']], seq: ['CNT', 'K1', 'RD<', 'CYD', 'RO', 'BX>', 'W<', 'LOG>'] },
+  pratfall: { gap: 72, theme: 'backcountry', sections: [[112, 'Razorback Bowl', 'backcountry'], [1500, 'Knife Edge', 'backcountry']], seq: ['LIP', 'PIL', 'RO', 'DROP', 'LIP', 'PIL', 'W>', 'RO', 'H<'] },
+  tinsel: { gap: 52, theme: 'forest', sections: [[112, 'Pinecrest Top', 'backcountry'], [1040, 'Pinecrest Glades', 'forest']], seq: ['LOG', 'RO', 'W>', 'K1', 'LOG<', 'RO', 'W<', 'H>'] },
+  turbine: { gap: 64, theme: 'industrial', lights: 1, sections: [[230, 'Turbine Ridge', 'backcountry'], [1000, 'Wind Farm', 'industrial']], seq: ['K2', 'RD2', 'RO', 'GAN', 'W<', 'K2', 'RK>', 'RO', 'CNT', 'H>', 'BX<'] },
+  culdesac: { gap: 60, theme: 'suburb', lights: 1, sections: [[112, 'West Face', 'resort'], [1760, 'Cul-de-Sac Hills', 'suburb']], seq: ['CAR', 'K2', 'RD<', 'RO', 'W>', 'BUS', 'H<', 'RO', 'BX>', 'K1', 'CAR', 'W<', 'RL>'] },
+  chutes: { gap: 50, theme: 'backcountry', seq: ['PIL', 'RO', 'LIP', 'PIL'] },
+  icicle: { gap: 64, theme: 'ice', lights: 1, sections: [[112, 'Icicle Bowl', 'ice'], [1900, 'Frostbite Run', 'ice']], seq: ['K2', 'W<', 'RO', 'RD>', 'H>', 'W>', 'K3', 'RO', 'BX<', 'BST'] },
+  rooftop: { gap: 30, theme: 'village', seq: ['RD<', 'BX>'] },
+  highroad: { gap: 150, theme: 'cat', seq: ['RO', 'BX>', 'RO', 'K1'] },
+  cloudroad: { gap: 150, theme: 'cat', seq: ['RO', 'RD<', 'RO', 'K1'] },
+  jester: { gap: 140, theme: 'cat', seq: ['RO', 'BX<', 'K1'] },
+  eastcat: { gap: 150, theme: 'cat', seq: ['RO', 'RD>', 'RO', 'K1', 'RO', 'BX<'] },
+  westcat: { gap: 150, theme: 'cat', seq: ['RO', 'BX>', 'RO', 'K1', 'RO', 'RD<'] },
+  lowline: { gap: 150, theme: 'cat', seq: ['RO', 'K1', 'RO', 'BX<'] },
+  loop: { gap: 240, theme: 'cat', seq: ['RO', 'K1', 'RO', 'BX>', 'RO', 'W<'] },
+};
+for (const a of ALT_DEFS) COURSES[a.id] = { gap: a.gap, theme: a.theme, seq: a.seq, alt: true, sections: [[0, a.name, a.theme]] };
+
+// footprints [before, after] along the trail (metres)
+const FOOT = { RO: [14, 76], K1: [12, 40], K2: [15, 52], K3: [19, 66], H: [14, 40], W: [16, 76], SP: [16, 66], GAP: [18, 70], TUN: [26, 100], BUS: [6, 24],
+  CNT: [6, 24], CAR: [6, 14], BX: [6, 20], RD: [6, 26], RK: [6, 30], RB: [6, 26], RL: [6, 44], LOG: [6, 22], GAN: [8, 14], CYD: [6, 64], BST: [4, 76], LIP: [14, 40], DROP: [10, 46], PIL: [4, 30] };
+const KNAMES = { resort: ['Booter', 'Step-Up', 'Table Top', 'Corduroy Kicker', 'Send Ramp'], park: ['Pro Jump', 'Money Booter', 'Big Table', 'Sky Ramp', 'Launch Pad'], industrial: ['Pallet Kicker', 'Crate Jump', 'Rebar Ramp', 'Loading Dock'],
+  backcountry: ['Wind Lip', 'Natural Hip', 'Cornice Kick', 'Pow Booter'], forest: ['Stump Jump', 'Root Kicker', 'Log Booter'], ice: ['Ice Ramp', 'Serac Kicker', 'Crystal Jump'], canyon: ['Slush Ramp', 'Mud Booter'],
+  suburb: ['Driveway Kicker', 'Snowbank Hit', 'Hedge Hop'], village: ['Chalet Hop'], cat: ['Cat-Track Hop', 'Side Hit'] };
+const COURSE_RAILS = [];   // { pts: [[x, z, h, mode]], kind, color, name }  mode 'g' = ground + h, 'p' = previous point + h
+const RING_REQ = [];       // rings whose height needs the finished terrain: { x, z, up, name, big }
+const MARKERS = [];        // edge poles { x, z, color, flag }
+const COURSE_LOG = {};     // per trail: list of placed hits
+const COURSE_SECTIONS = [];
+const RAIL_COL = { rail: '#C8372D', box: '#F2C230', log: '#8A5A3B', pipe: '#9FB3C8', kink: '#3E7CC4', rainbow: '#E8413C', ice: '#6FB3D9', fence: '#F6F0E1' };
+
+function trailOcc(id, why) {
+  const Pth = PATHS[id], def = TRAIL_DEFS.find(t => t.id === id), spec = COURSES[id], n = Math.ceil(Pth.len / 4) + 1, occ = new Uint8Array(n);
+  const block = (a, b, r) => { if (why) why.push([Math.round(a), Math.round(b), r]); for (let i = Math.max(0, Math.floor(a / 4)); i <= Math.min(n - 1, Math.ceil(b / 4)); i++) occ[i] = 1; };
+  const family = [id]; if (def.alt) family.push(def.parent); for (const a of ALT_DEFS) if (a.parent === id) family.push(a.id);
+  const hw = def.width / 2;
+  if (def.alt) { block(0, def.ramp * 0.55, 'split'); block(Pth.len - def.ramp * 0.55, Pth.len, 'join'); }
+  block(0, 50, 'start'); block(Pth.len - 60, Pth.len, 'end');
+  let bx0 = 1e9, bz0 = 1e9, bx1 = -1e9, bz1 = -1e9; for (let i = 0; i < Pth.n; i += 4) { bx0 = Math.min(bx0, Pth.X[i]); bx1 = Math.max(bx1, Pth.X[i]); bz0 = Math.min(bz0, Pth.Z[i]); bz1 = Math.max(bz1, Pth.Z[i]); }
+  for (let i = 0; i < n; i++) {
+    const s = i * 4, q = pathAt(Pth, s);
+    if (hyp(q.x, q.z) < 230) { occ[i] = 1; continue; }
+    if (nearTrail(q.x, q.z, hw + 10, family)) { block(s - 24, s + 24, 'trail'); continue; }
+    if (!spec.canyonOk && nearCanyon(q.x, q.z, 0)) { block(s, s, 'canyon'); continue; }
+    if (nearRoad(q.x, q.z, hw + 4, true)) block(s - 16, s + 16, 'road');
+  }
+  for (const f of SETPIECES) {
+    let px, pz, b, a;
+    if (f.t === 'cliff') { px = (f.a[0] + f.b[0]) / 2; pz = (f.a[1] + f.b[1]) / 2; b = 30; a = 40; }
+    else if (f.t === 'mega') { px = f.x; pz = f.z; b = f.A + 10; a = f.G + 160; }
+    else if (f.t === 'pipe') { px = f.x; pz = f.z; b = 30; a = f.len + 30; }
+    else if (f.t === 'qp') { px = f.x; pz = f.z; b = 40; a = 40; }
+    else if (f.t === 'kicker') { px = f.x; pz = f.z; b = f.L + 12; a = (f.gap ? f.gap + f.land : (f.T || 0) + (f.land || 20)) + 18; }
+    else continue;
+    if (px < bx0 - 200 || px > bx1 + 200 || pz < bz0 - 200 || pz > bz1 + 200) continue;
+    const ns = nearestS(Pth, px, pz); if (ns.d > hw + 30) continue;
+    if (f.t === 'mega' || f.t === 'pipe') { // along the trail: project the far end too
+      const ex = px + Math.sin(f.hd) * a, ez = pz + Math.cos(f.hd) * a, ne = nearestS(Pth, ex, ez);
+      block(Math.min(ns.s, ne.s) - b, Math.max(ns.s, ne.s) + 30, f.t + ':' + f.name); continue;
+    }
+    block(ns.s - b, ns.s + a, f.t + ':' + f.name);
+  }
+  for (const d of DECK_DEFS) { const ns = nearestS(Pth, d.x, d.z); if (ns.d < hw + 20) block(ns.s - d.len / 2 - 20, ns.s + d.len / 2 + 20); }
+  return occ;
+}
+
+function authorCourses() {
+  const R = rng(8008);
+  const order = Object.keys(COURSES);
+  for (const id of order) {
+    const spec = COURSES[id], Pth = PATHS[id]; if (!Pth) continue;
+    const occ = trailOcc(id), def = TRAIL_DEFS.find(t => t.id === id), log = COURSE_LOG[id] = [];
+    const free = (a, b) => { for (let i = Math.max(0, Math.floor(a / 4)); i <= Math.min(occ.length - 1, Math.ceil(b / 4)); i++) if (occ[i]) return false; return a >= 0 && b <= Pth.len; };
+    const take = (a, b) => { for (let i = Math.max(0, Math.floor(a / 4)); i <= Math.min(occ.length - 1, Math.ceil(b / 4)); i++) occ[i] = 1; };
+    let s = spec.start || 70, k = 0, miss = 0;
+    const seq = spec.seq, theme = spec.theme;
+    while (s < Pth.len - 60 && miss < 400) {
+      const tokRaw = seq[k % seq.length], tok = typeof tokRaw === 'string' ? { k: tokRaw } : Object.assign({}, tokRaw);
+      const m = tok.k.match(/^([A-Z]+)(\d?)([<>]?)$/); if (!m) { k++; continue; }
+      const kind = m[1], size = +m[2] || 0, lane = m[3] === '<' ? -1 : m[3] === '>' ? 1 : 0, pass = Math.floor(k / seq.length);
+      const mir = pass % 2 ? -1 : 1, fk = kind === 'H' || kind === 'W' ? kind : kind + (kind === 'K' ? size : ''), fp = FOOT[fk] || FOOT[kind] || [10, 30];
+      const len = tok.len ? tok.len + 30 : fp[1];
+      let tries = 0; while (s < Pth.len - 60 && !free(s - fp[0], s + len) && tries < 400) { s += 6; tries++; }
+      if (s >= Pth.len - 60) break;
+      const q = pathAt(Pth, s), sec = sectionAt(id, s);
+      const placed = placeHit(id, Pth, s, kind, size, (lane || (kind === 'H' || kind === 'W' ? (k % 2 ? 1 : -1) : 0)) * mir, tok, sec ? sec.theme : theme, R, q);
+      if (placed) { take(s - fp[0], s + len); (HITR[id] = HITR[id] || []).push([s - fp[0], s + len, kind]); log.push(kind + (size || '') + (lane ? (lane * mir > 0 ? '>' : '<') : '') + '@' + Math.round(s)); s += len + spec.gap * (0.8 + 0.45 * R()); }
+      else { s += 12; miss++; }
+      k++;
+    }
+    if (!def.cat && !spec.noBerm) addBerms(id, Pth, def, spec, R);
+  }
+}
+// continuous snow berms along both edges of a run: the course reads as a corridor (SSX style) and every edge is a little
+// bank to carve into; broken at junctions, roads, walls, tunnels and now and then so you can always duck out
+const HITR = {}, BERM_H = { resort: 2.4, park: 2.8, industrial: 2.6, backcountry: 2.2, forest: 2.4, ice: 3, suburb: 2, village: 0, canyon: 0, cat: 0 };
+function addBerms(id, Pth, def, spec, R) {
+  const why = []; trailOcc(id, why);
+  const n = Math.ceil(Pth.len / 4) + 1, bad = new Uint8Array(n);
+  const blk = (a, b) => { for (let i = Math.max(0, Math.floor(a / 4)); i <= Math.min(n - 1, Math.ceil(b / 4)); i++) bad[i] = 1; };
+  for (const [a, b, r] of why) if (!/^kicker|^cliff/.test(r)) blk(a - 6, b + 6);
+  for (const [a, b, k] of (HITR[id] || [])) if (/W|TUN|GAP|CYD/.test(k)) blk(a - 4, b + 4);
+  for (const sd of [-1, 1]) {
+    let s = 40 + R() * 40;
+    while (s < Pth.len - 40) {
+      const L = 90 + R() * 160; let e = s;
+      while (e < s + L && e < Pth.len - 40 && !bad[Math.round(e / 4)]) e += 4;
+      const sec = sectionAt(id, s), th = sec ? sec.theme : spec.theme, H0 = BERM_H[th] != null ? BERM_H[th] : 2.2;
+      if (e - s > 40 && H0 > 0) {
+        const q = pathAt(Pth, s), H = H0 * (0.75 + 0.5 * R()), surf = th === 'ice' ? 2 : th === 'backcountry' ? 1 : 0;
+        for (let a = s; a < e - 1; a += 100) { const b = Math.min(e, a + 100); SETPIECES.push({ t: 'bank', trail: id, s0: a, s1: b, side: sd, inset: q.w / 2 - 1, R: 11, H, top: 1.5 + R() * 2, back: 9, tap: 12, tap0: a > s ? 0 : 1, tap1: b < e ? 0 : 1, surf, berm: true, seed: (s | 0) + sd, name: 'Berm' }); }
+      }
+      s = Math.max(e, s + 8) + 8 + (R() < 0.3 ? 20 + R() * 30 : 0);
+      while (s < Pth.len - 40 && bad[Math.round(s / 4)]) s += 4;
+    }
+  }
+}
+function sectionAt(id, s) {
+  const spec = COURSES[id]; if (!spec.sections) return null;
+  const Pth = PATHS[id]; let best = null;
+  for (const sec of spec.sections) { const ss0 = spec.alt ? sec[0] : sAtR(Pth, sec[0]); if (s >= ss0 - 1) best = { name: sec[1], theme: sec[2], s: ss0 }; }
+  return best;
+}
+const kname = (theme, R) => { const L = KNAMES[theme] || KNAMES.resort; return L[(R() * L.length) | 0]; };
+const ptAt = (Pth, s, off) => { const q = pathAt(Pth, s); return [q.x + q.dz * off, q.z - q.dx * off, q]; };
+// a rail laid along the trail at lateral offset off, from s0 for len metres. prof: [[du, h, mode]]
+function railAlong(Pth, s0, off, prof, kind, name) {
+  const pts = prof.map(([du, h, mode]) => { const [x, z] = ptAt(Pth, s0 + du, off); return [x, z, h, mode || 'g']; });
+  COURSE_RAILS.push({ pts, kind, color: RAIL_COL[kind] || RAIL_COL.rail, name: name || 'Rail' });
+}
+function placeHit(id, Pth, s, kind, size, lane, tok, theme, R, q) {
+  const w = q.w, hw = w / 2, nm = tok.name;
+  switch (kind) {
+    case 'RO': {
+      const n = w > 24 ? 3 : 2, H = clamp(1.4 + w * 0.02, 1.4, 2.1);
+      for (let i = 0; i < n; i++) SETPIECES.push({ t: 'roller', trail: id, s: s + i * 30, L: 13, H: H * (i === 1 ? 1.1 : 1), hw: hw + 6, name: 'Rollers' });
+      return true;
+    }
+    case 'K': {
+      const S = [null, { H: 1.8, L: 10, T: 4, land: 16, w: Math.min(w * 0.5, 8) }, { H: 2.8, L: 13, T: 8, land: 20, w: Math.min(w * 0.55, 10) }, { H: 3.8, L: 17, T: 12, land: 26, w: Math.min(w * 0.6, 13) }][size || 2];
+      const off = lane * hw * 0.22, [x, z] = ptAt(Pth, s, off);
+      const f = Object.assign({ t: 'kicker', x, z, hd: q.hd, trail: id, name: nm || kname(theme, R), course: true, theme }, S);
+      if (theme === 'backcountry') f.surf = 1; else if (theme === 'ice') f.surf = 2; else if (theme === 'canyon') f.surf = 3;
+      SETPIECES.push(f); P('lip_paint', x, z, q.hd, { width: S.w, color: '#2F7FE0' }, { clear: 0, noCollide: true, onLip: f });
+      if (size >= 2) for (const sd of [-1, 1]) { const [nx, nz] = ptAt(Pth, s - S.L * 0.5, off + sd * (S.w / 2 + 3)); P('netting', nx, nz, q.hd, { length: S.L + 6, seed: (s | 0) + sd }, { clear: 0, noCollide: true }); }
+      if (size >= 3) { const [fx, fz] = ptAt(Pth, s + 10, -lane * 0 + (lane >= 0 ? -1 : 1) * (hw + 12)); P('floodlight', fx, fz, faceTo(fx, fz, x, z), { seed: s | 0 }, { clear: 2 }); }
+      return true;
+    }
+    case 'H': {
+      const sd = lane || 1, off = -sd * hw * 0.24, [x, z] = ptAt(Pth, s, off);
+      const hf = { t: 'kicker', theme, x, z, hd: q.hd + sd * 0.42, w: Math.min(8, w * 0.4), L: 12, H: 2.4, T: 0, trail: id, name: nm || (theme === 'backcountry' ? 'Natural Hip' : 'Hip'), course: true, hip: sd, surf: theme === 'backcountry' ? 1 : undefined }; SETPIECES.push(hf);
+      if (theme !== 'backcountry') P('lip_paint', x, z, hf.hd, { width: hf.w, color: '#22B07A' }, { clear: 0, noCollide: true, onLip: hf });
+      return true;
+    }
+    case 'W': {
+      const sd = lane || 1, L = 56, ice = theme === 'ice';
+      SETPIECES.push({ t: 'bank', trail: id, s0: s, s1: s + L, side: sd, inset: hw - 2, R: 9, H: 6, top: 3, back: 12, surf: ice ? 2 : 6, name: nm || (ice ? 'Ice Wall' : 'Wall Ride') });
+      // boards along the top of the wall + a ring line up the face
+      for (let u = 6; u < L - 4; u += 10) { const [bx, bz, qq] = ptAt(Pth, s + u, sd * (hw - 2 + 8.6)); P(ice ? 'ice_crystal' : 'wallride', bx, bz, qq.hd + (sd > 0 ? Math.PI / 2 : -Math.PI / 2), { length: 10, seed: (u | 0) + (s | 0), scale: ice ? 1.4 : 1 }, { clear: 0, noCollide: true }); }
+      for (const u of [14, 28, 42]) { const [rx, rz] = ptAt(Pth, s + u, sd * (hw + 2.5)); RING_REQ.push({ x: rx, z: rz, up: 3.2, name: 'Wall Ride' }); }
+      return true;
+    }
+    case 'SP': {
+      SETPIECES.push({ t: 'spine', trail: id, s0: s, s1: s + 50, off: 0, H: 2.4, hw: 8, name: 'Spine' });
+      railAlong(Pth, s + 6, 0, [[0, 0.5], [18, 0.55], [36, 0.55], [44, 0.5]], 'box', 'Spine Rail');
+      return true;
+    }
+    case 'GAP': {
+      const off = lane * hw * 0.15, [x, z] = ptAt(Pth, s, off), G = 22, kw = Math.min(w * 0.6, 14);
+      SETPIECES.push({ t: 'trench', x, z, hd: q.hd, u0: 5, u1: G - 9, w: kw + 10, D: 3.4, name: nm || 'Gap' });
+      const gf = { t: 'kicker', theme, x, z, hd: q.hd, L: 14, H: 3, gap: G, Hl: 2.6, land: 22, w: kw, trail: id, name: nm || 'The Gap', course: true, surf: theme === 'ice' ? 2 : undefined }; SETPIECES.push(gf);
+      P('lip_paint', x, z, q.hd, { width: kw, color: '#FF6A2B' }, { clear: 0, noCollide: true, onLip: gf });
+      const um = (5 + G - 9) / 2, cx = x + Math.sin(q.hd) * um, cz = z + Math.cos(q.hd) * um, fill = tok.fill || 'bus';
+      if (fill === 'bus') P('bus', cx, cz, q.hd + Math.PI / 2 + 0.12, { seed: s | 0, variant: 1 }, { clear: 0, noCollide: true, dy: -1.4, trenchOf: 1 });
+      else if (fill === 'cars') for (const v of [-5, 0, 5]) P('car', cx + Math.cos(q.hd) * v, cz - Math.sin(q.hd) * v, q.hd + Math.PI / 2 + v * 0.05, { seed: (s | 0) + v, variant: Math.abs(v) % 4 }, { clear: 0, noCollide: true, dy: -1.2 });
+      else if (fill === 'containers') for (const v of [-6.5, 6.5]) P('container', cx + Math.cos(q.hd) * v, cz - Math.sin(q.hd) * v, q.hd + Math.PI / 2, { seed: (s | 0) + v, variant: v > 0 ? 1 : 2 }, { clear: 0, noCollide: true, dy: -1.6 });
+      else if (fill === 'pipes') P('pipe_stack', cx, cz, q.hd + Math.PI / 2, { length: kw + 6, seed: s | 0 }, { clear: 0, noCollide: true, dy: -2.2 });
+      else if (fill === 'ice') P('ice_crystal', cx, cz, R() * 6, { seed: s | 0, scale: 2 }, { clear: 0, noCollide: true, dy: -2 });
+      for (const sd of [-1, 1]) { const [nx, nz] = ptAt(Pth, s + G / 2, off + sd * (kw / 2 + 5)); P('netting', nx, nz, q.hd, { length: G + 10, seed: (s | 0) + sd }, { clear: 0, noCollide: true }); }
+      { const [fx, fz] = ptAt(Pth, s + G / 2, (lane >= 0 ? -1 : 1) * (hw + 12)); P('floodlight', fx, fz, faceTo(fx, fz, cx, cz), { seed: (s | 0) + 1 }, { clear: 2 }); }
+      { const [gx, gz] = ptAt(Pth, s - 30, 0); P('banner_arch', gx, gz, q.hd, { text: (nm || 'THE GAP').toUpperCase(), length: Math.round(clamp(w + 6, 16, 46)) }, { clear: 0, noCollide: true }); }
+      RING_REQ.push({ x: x + Math.sin(q.hd) * G * 0.5, z: z + Math.cos(q.hd) * G * 0.5, up: 6.5, name: nm || 'Gap', big: false });
+      return true;
+    }
+    case 'TUN': {
+      const L = tok.len || 80, nmT = nm || 'Snowshed', mine = !!tok.mine, tw = Math.min(hw + 1, 9);
+      SETPIECES.push({ t: 'bank', trail: id, s0: s, s1: s + L, both: true, inset: tw, R: 1.2, H: 8, top: 7, back: 18, tap: 10, surf: mine ? 3 : 6, name: nmT, tunnel: true });
+      for (let u = 0; u < L; u += 10) { const [tx, tz, qq] = ptAt(Pth, s + u + 5, 0); P(mine ? 'mine_roof' : 'snowshed', tx, tz, qq.hd, { width: tw * 2 + 2, length: 10.4, seed: u, lights: (u / 10) % 2 === 0 }, { clear: 0, noCollide: true, roofOf: 8 }); }
+      for (const [u, flip] of [[0, 0], [L, 1]]) { const [tx, tz, qq] = ptAt(Pth, s + u, 0); P('tunnel_portal', tx, tz, qq.hd + (flip ? Math.PI : 0), { width: tw * 2 + 2, height: 8, text: nmT.toUpperCase(), seed: u, mine }, { clear: 0, noCollide: true, roofOf: 0 }); }
+      for (const u of [L * 0.3, L * 0.6]) { const [rx, rz] = ptAt(Pth, s + u, 0); RING_REQ.push({ x: rx, z: rz, up: 3.4, name: nmT }); }
+      LANDMARKS_LATE.push({ name: nmT, type: 'tunnel', x: q.x, z: q.z });
+      return true;
+    }
+    case 'BUS': case 'CNT': case 'CAR': {
+      const off = (lane || (R() < 0.5 ? -1 : 1)) * hw * 0.3, [x, z] = ptAt(Pth, s, off), len = kind === 'CAR' ? 4.4 : 11.5;
+      const type = kind === 'BUS' ? 'bus' : kind === 'CNT' ? 'container' : 'car';
+      P(type, x, z, q.hd, { seed: s | 0, variant: kind === 'CNT' ? (s | 0) % 3 : 1 }, { clear: 0, noCollide: true, rideOn: { len, h0: 0.45, k: 0.4 } });
+      COURSE_RAILS.push({ rideOn: true, pts: null, x, z, hd: q.hd, len, kind: 'box', color: '#2B1B17', name: kind === 'BUS' ? 'Bus Roof' : kind === 'CNT' ? 'Container' : 'Car Roof', h0: 0.45, k: 0.4 });
+      if (kind !== 'CAR') { const [rx, rz] = ptAt(Pth, s + len + 6, off); RING_REQ.push({ x: rx, z: rz, up: 3, name: 'Box' }); }
+      return true;
+    }
+    case 'BX': case 'RD': case 'RK': case 'RB': case 'RL': case 'LOG': {
+      const lanes = size === 2 ? [-1, 1] : [lane || (R() < 0.5 ? -1 : 1)];
+      for (const ln of lanes) {
+        const off = ln * hw * 0.32;
+        if (kind === 'BX') railAlong(Pth, s, off, [[0, 0.45], [12, 0.5]], 'box', 'Box');
+        else if (kind === 'RD') railAlong(Pth, s, off, [[0, 0.5], [18, 0.6]], 'rail', 'Down Rail');
+        else if (kind === 'RL') railAlong(Pth, s, off, [[0, 0.5], [19, 0.62], [38, 0.6]], theme === 'suburb' ? 'fence' : 'rail', theme === 'suburb' ? 'Fence Rail' : 'Long Rail');
+        else if (kind === 'LOG') railAlong(Pth, s, off, [[0, 0.45], [14, 0.5]], theme === 'industrial' ? 'pipe' : 'log', theme === 'industrial' ? 'Pipe' : 'Log');
+        else if (kind === 'RK') railAlong(Pth, s, off, [[0, 0.5], [6, 0, 'p'], [16, 0.6], [24, 0.6]], 'kink', 'Kinked Rail');
+        else if (kind === 'RB') railAlong(Pth, s, off, [[0, 0.5], [4, 1.05], [8, 1.35], [12, 1.35], [16, 1.05], [20, 0.5]], 'rainbow', 'Rainbow Rail');
+      }
+      return true;
+    }
+    case 'GAN': {
+      P('gantry', q.x, q.z, q.hd, { width: Math.round(w + 8), height: 8, text: (sectionAt(id, s) || {}).name || 'PEAK TOUR', seed: s | 0 }, { clear: 0, noCollide: true, gantry: true });
+      return true;
+    }
+    case 'CYD': {
+      for (let u = 4; u < 56; u += 13) for (const sd of [-1, 1]) {
+        const [cx, cz, qq] = ptAt(Pth, s + u, sd * (hw + 4)); if (nearTrail(cx, cz, 1, [id])) continue;
+        P('container', cx, cz, qq.hd, { seed: (u | 0) * 3 + sd, variant: ((u / 13) | 0) % 3 }, { clear: 4, stackOf: (u / 13 | 0) % 2 === 0 ? 2 : 1 });
+      }
+      const [gx, gz] = ptAt(Pth, s + 30, 0); P('gantry', gx, gz, q.hd, { width: Math.round(w + 14), height: 9, text: 'CONTAINER YARD', seed: s | 0 }, { clear: 0, noCollide: true, gantry: true });
+      railAlong(Pth, s + 10, 0, [[0, 0.45], [12, 0.5]], 'box', 'Box');
+      return true;
+    }
+    case 'BST': {
+      BOOSTS.push({ x: r1(q.x), z: r1(q.z), heading: r3(q.hd) });
+      for (let i = 0; i < 4; i++) { const [rx, rz] = ptAt(Pth, s + 20 + i * 14, Math.sin(i * 1.2) * hw * 0.25); RING_REQ.push({ x: rx, z: rz, up: 2.6 + i * 0.4, name: 'Boost Line' }); }
+      return true;
+    }
+    case 'LIP': {
+      const [x, z] = ptAt(Pth, s, lane * hw * 0.2);
+      SETPIECES.push({ t: 'kicker', x, z, hd: q.hd, w: w * 0.8, L: 12, H: 2.2, T: 0, surf: 1, trail: id, name: nm || 'Wind Lip', course: true, natural: true });
+      return true;
+    }
+    case 'DROP': {
+      const nx = q.dz, nz = -q.dx, half = hw + 10, [x, z] = ptAt(Pth, s, 0);
+      SETPIECES.push({ t: 'cliff', a: [x - nx * half, z - nz * half], b: [x + nx * half, z + nz * half], down: [q.dx, q.dz], drop: 4.2, band: 2.4, reach: 20, surf: 1, name: nm || 'Ledge Drop' });
+      for (const sd of [-1, 1]) for (let k = 0; k < 3; k++) { const [rx, rz] = ptAt(Pth, s + 2 + k * 3, sd * (hw + 4 + k * 5)); SCATTER_LATE.push({ type: 'cliff_rock', variant: k % 3, x: rx, z: rz, rot: R() * 6, s: 0.6 + R() * 0.5, sink: 1.2 }); }
+      RING_REQ.push({ x: x + q.dx * 10, z: z + q.dz * 10, up: 4, name: 'Drop' });
+      return true;
+    }
+    case 'PIL': {
+      for (const sd of [-1, 1]) for (let k = 0; k < 5; k++) {
+        const v = sd * (hw + 9 + R() * 30), u = R() * 34, [x, z] = ptAt(Pth, s + u, v);
+        if (nearTrail(x, z, 4, [])) continue;
+        SETPIECES.push({ t: 'lump', x, z, r: 6 + R() * 5, H: 1.8 + R() * 2, name: 'Pillows' });
+      }
+      return true;
+    }
+  }
+  return false;
+}
+const SCATTER_LATE = [], LANDMARKS_LATE = [];
+
+// ---- dressing after the district props: edge poles, lights, themed props, section gates
+const THEME_DECOR = {
+  resort: [['flag', 3], ['banner_flag', 3], ['lamp_post', 1], ['shop_stall', 0.4], ['jumbo_screen', 0.25]],
+  park: [['banner_flag', 4], ['flag', 2], ['scaffold', 1.4], ['jumbo_screen', 0.5], ['floodlight', 0.6], ['container', 0.6]],
+  industrial: [['container', 4], ['scaffold', 2], ['floodlight', 1], ['pipe_stack', 1.2], ['banner_flag', 1], ['mine_cart', 0.5]],
+  backcountry: [['rock', 3], ['boulder', 1.2], ['cliff_rock', 0.6], ['pine_snowy', 1]],
+  forest: [['pine', 2], ['pine_snowy', 2], ['dead_tree', 0.8], ['cabin_log', 0.15], ['lamp_post', 0.5]],
+  ice: [['ice_crystal', 4], ['ice_sculpture', 0.4], ['banner_flag', 0.8], ['ice_shack', 0.8]],
+  canyon: [['mine_cart', 1.5], ['boulder', 2], ['dead_tree', 1], ['pipe_stack', 0.4]],
+  suburb: [['mailbox', 1], ['lawn_inflatable', 1], ['car', 1], ['picket_fence', 1.4], ['banner_flag', 1]],
+  village: [['lamp_post', 2], ['banner_flag', 1]],
+  cat: [['flag', 1]],
+};
+const pickW = (R, list) => { let tot = 0; for (const t of list) tot += t[1]; let p = R() * tot; for (const t of list) { p -= t[1]; if (p <= 0) return t[0]; } return list[0][0]; };
+function dressCourses() {
+  const R = rng(9119);
+  for (const id in COURSES) {
+    const spec = COURSES[id], Pth = PATHS[id]; if (!Pth) continue;
+    const def = TRAIL_DEFS.find(t => t.id === id), col = def.color || '#C8372D', cat = !!def.cat, fam = [id];
+    if (def.alt) fam.push(def.parent); for (const a of ALT_DEFS) if (a.parent === id) fam.push(a.id);
+    // edge poles: a continuous, readable line on both sides
+    const step = cat ? 44 : def.alt ? 18 : 24;
+    for (let s = 30, k = 0; s < Pth.len - 20; s += step, k++) {
+      const q = pathAt(Pth, s);
+      if (hyp(q.x, q.z) < 120) continue;
+      for (const sd of [-1, 1]) {
+        const x = q.x + q.dz * sd * (q.w / 2 + 2), z = q.z - q.dx * sd * (q.w / 2 + 2);
+        if (nearTrail(x, z, 0.5, fam) || nearRoad(x, z, 1) || (!spec.canyonOk && nearCanyon(x, z, 0))) continue;
+        MARKERS.push({ x, z, color: col, flag: k % 4 === 0, h: cat ? 1.8 : 2.4 });
+      }
+    }
+    // section gates (banner arch with the section name) and themed dressing per section
+    const secs = spec.sections || [[0, def.name, spec.theme]];
+    secs.forEach((sec, i) => {
+      const s0 = spec.alt ? 8 : Math.max(20, sAtR(Pth, sec[0]) + (sec[0] <= 120 ? 40 : 0)), s1 = i + 1 < secs.length ? sAtR(Pth, secs[i + 1][0]) : Pth.len - 20;
+      COURSE_SECTIONS.push({ trail: id, name: sec[1], theme: sec[2], s0: Math.round(s0), s1: Math.round(s1) });
+      if (!cat && i > 0 || (spec.alt && i === 0)) {
+        const q = pathAt(Pth, s0 + (spec.alt ? 70 : 0));
+        if (!nearProp(q.x, q.z, 8)) P('banner_arch', q.x, q.z, q.hd, { text: sec[1].toUpperCase(), length: Math.round(clamp(q.w + 8, 16, 48)) }, { clear: 0, noCollide: true, sectionGate: true });
+      }
+      const list = THEME_DECOR[sec[2]] || THEME_DECOR.resort, dstep = cat ? 140 : sec[2] === 'backcountry' ? 50 : 62;
+      for (let s = s0 + 20, k = 0; s < s1; s += dstep * (0.7 + 0.6 * R()), k++) {
+        const q = pathAt(Pth, s), sd = k % 2 ? 1 : -1, type = pickW(R, list);
+        if (ARTTYPES && !KIT[type] && !ARTTYPES.has(resolveType(type).type)) continue;
+        const v = sd * (q.w / 2 + (/container|scaffold|jumbo|crowd|stall/.test(type) ? 12 : 6) + R() * 6), x = q.x + q.dz * v, z = q.z - q.dx * v;
+        if (hyp(x, z) < 150 || nearTrail(x, z, 3) || nearRoad(x, z, 3) || nearCanyon(x, z, 2) || nearProp(x, z, 6)) continue;
+        const face = faceTo(x, z, q.x, q.z);
+        if (/rock|boulder|pine|dead_tree|ice_crystal/.test(type)) { SCATTER_LATE.push({ type, variant: (R() * 3) | 0, x, z, rot: R() * 6.28, s: 0.8 + R() * 0.7, sink: /rock|boulder/.test(type) ? 0.6 : 0.3 }); continue; }
+        const opts = { seed: (s | 0) + k, variant: k % 4, color: col, length: 12 };
+        if (type === 'container') { P('container', x, z, q.hd + (R() < 0.3 ? Math.PI / 2 : 0), opts, { clear: 7, stackOf: R() < 0.4 ? 2 : 1 }); continue; }
+        P(type, x, z, /flag|lamp|fence|banner_flag/.test(type) ? q.hd : face, opts, { clear: /crowd|stall|scaffold|jumbo/.test(type) ? 6 : 2, noCollide: /flag|fence|crowd/.test(type) });
+      }
+      // night lights along the lit runs
+      if (spec.lights && sec[2] !== 'backcountry') for (let s = s0 + 40, k = 0; s < s1; s += 110, k++) {
+        const q = pathAt(Pth, s), sd = k % 2 ? 1 : -1, x = q.x + q.dz * sd * (q.w / 2 + 5), z = q.z - q.dx * sd * (q.w / 2 + 5);
+        if (hyp(x, z) < 150 || nearTrail(x, z, 2, fam) || nearRoad(x, z, 2) || nearProp(x, z, 4)) continue;
+        P('light_pole', x, z, q.hd + (sd > 0 ? -Math.PI / 2 : Math.PI / 2), { seed: k, height: 9 }, { clear: 1 });
+      }
+    });
+  }
+  // start huts at every summit drop-in
+  for (const t of TRAIL_DEFS) {
+    if (t.cat || t.alt || t.from !== 'summit') continue;
+    const P0 = PATHS[t.id], q = pathAt(P0, Math.max(10, sAtR(P0, 112) + 16)), sd = 1, x = q.x + q.dz * sd * (q.w / 2 + 9), z = q.z - q.dx * sd * (q.w / 2 + 9);
+    if (!nearProp(x, z, 5)) P('start_hut', x, z, faceTo(x, z, q.x, q.z), { seed: t.id.length, text: t.name.toUpperCase(), color: t.color }, { clear: 5 });
+  }
+}
+
+// ---- ribs and gullies: spur-and-gully texture on every face, faded where trails run over them
+function authorRibs() {
+  const R = rng(5150), out = [];
+  const radial = TRAIL_DEFS.filter(t => !t.cat && !t.alt && t.pts);
+  const cats = TRAIL_DEFS.filter(t => t.cat && t.pts && !t.closed);
+  // trail azimuth at radius r (radial trails), or null
+  const azAt = (t, r) => { const p = t.pts; for (let i = 1; i < p.length; i++) { const ra = p[i - 1][1], rb = p[i][1]; if ((r - ra) * (r - rb) <= 0 && ra !== rb) { const k = (r - ra) / (rb - ra); return p[i - 1][0] + (p[i][0] - p[i - 1][0]) * k; } } return null; };
+  for (let a = 0, i = 0; a < 360; a += 4.5, i++) {
+    const rib = i % 2 === 0, r0 = 520 + R() * 200, r1 = 2450 + R() * 400;
+    const f = { t: 'rib', a: a + (R() - 0.5) * 1.5, r0, r1, bend: (R() - 0.5) * 6, wig: (R() - 0.5) * 1.6, w: rib ? 44 + R() * 34 : 36 + R() * 20, h: rib ? 9 + R() * 14 : -(6 + R() * 7), p: rib ? 1.4 : 1, att: [] };
+    for (let r = r0; r <= r1 + 1; r += 20) {
+      const t = (r - r0) / (r1 - r0), ac = f.a + f.bend * t * t * (3 - 2 * t);
+      let k = 1;
+      for (const tr of radial) { const az = azAt(tr, r); if (az == null) continue; const d = Math.abs(adiff(az, ac)) * D2R * r; k = Math.min(k, ss(f.w * 0.45 + tr.width * 0.5, f.w + tr.width * 0.5 + 40, d)); }
+      for (const tr of cats) { const p = tr.pts, a0 = Math.min(...p.map(q => q[0])), a1 = Math.max(...p.map(q => q[0])); if (adiff(ac, a0) < -2 || adiff(ac, a1) > 2) continue; let best = 1e9; for (const q of p) if (Math.abs(adiff(q[0], ac)) < 8) best = Math.min(best, Math.abs(q[1] - r)); k = Math.min(k, ss(40, 140, best)); }
+      for (const d of DISTRICTS) if (/village|park|suburb|base/.test(d.id)) { const [dx, dz] = pol(d.az, (d.r0 + d.r1) / 2), [px, pz] = pol(ac, r); k = Math.min(k, ss(d.r * 0.6, d.r * 1.0, hyp(px - dx, pz - dz))); }
+      f.att.push(k);
+    }
+    out.push(f);
+  }
+  return out;
+}
 
 function slopeAt(x, z) { const dx = sampleH(x + 3, z) - sampleH(x - 3, z), dz = sampleH(x, z + 3) - sampleH(x, z - 3); return hyp(dx, dz) / 6; }
 function scatterPick(R, g) { const tot = g._tot || (g._tot = g.types.reduce((a, t) => a + t[1], 0)); let pick = R() * tot; for (const t of g.types) { pick -= t[1]; if (pick <= 0) return t[0]; } return g.types[0][0]; }
@@ -1347,6 +1858,8 @@ function markFine() {
     if (f.t === 'mega') markSeg(f.x - s * (f.L + 30), f.z - c * (f.L + 30), f.x + s * (f.G + 150), f.z + c * (f.G + 150), f.w / 2 + 30);
     else if (f.t === 'pipe') markSeg(f.x - s * 30, f.z - c * 30, f.x + s * (f.len + 30), f.z + c * (f.len + 30), f.floor / 2 + f.R + 14);
     else if (f.t === 'qp') markDisc(f.x, f.z, f.w / 2 + 24);
+    else if (f.t === 'bank') { const Pth = PATHS[f.trail], rr = f.inset + f.R + f.top + f.back + 6; if (f.berm && rr < Pth.E[0][0] / 2 + 10) continue; for (let s0 = f.s0 - 14; s0 < f.s1 + 14; s0 += 16) { const a = pathAt(Pth, s0), b = pathAt(Pth, Math.min(s0 + 16, f.s1 + 14)); markSeg(a.x, a.z, b.x, b.z, rr); } }
+    else if (f.t === 'lump') markDisc(f.x, f.z, f.r + 4);
     else if (f.t === 'kicker') markSeg(f.x - s * (f.L + 4), f.z - c * (f.L + 4), f.x + s * (f.gap ? f.gap + f.land : (f.T || 0) + (f.land || 20)), f.z + c * (f.gap ? f.gap + f.land : (f.T || 0) + (f.land || 20)), f.w / 2 + 6);
   }
   for (const p of PROPS) if (p.pad) markDisc(p.x, p.z, p.pad + 4);
@@ -1373,11 +1886,14 @@ function gen() {
   if (READY) return;
   const t0 = performance.now(), st = MAP.stats;
   if (!ARTTYPES && window.ART && Array.isArray(window.ART.types)) ARTTYPES = new Set(window.ART.types);
-  for (const t of TRAIL_DEFS) PATHS[t.id] = mkPath(t.xz, 4, [t.width], t.closed);
+  for (const t of TRAIL_DEFS) { if (t.alt) t.xz = altXZ(t); PATHS[t.id] = mkPath(t.xz, 4, [t.width], t.closed); }
   for (const r of ROAD_DEFS) ROADS[r.id] = mkPath(r.xz, 4, [r.width]);
   for (const c of CANYON_DEFS) { CANYONS[c.id] = mkPath(c.xz, 4, [0, 12]); CANYONS[c.id].def = c; }
   authorSetPieces();
+  COURSE_MODE = true; authorCourses(); COURSE_MODE = false;
   authorProps();
+  COURSE_MODE = true; dressCourses(); COURSE_MODE = false;
+  const RIBS = authorRibs(); st.ribs = RIBS.length;
   { const C = CANYONS.gulch, q = atR(C, 2576); PADS_LATE.push({ x: q.x, z: q.z, r: 44, edge: 90, surf: 2, tw: true, name: 'Slush Reservoir', at: [q.x, q.z] }); }
   for (const [a, r, rad] of [[320, 3300, 180], [328, 3360, 140], [312, 3360, 140], [321, 3440, 100]]) { const [x, z] = pol(a, r); PADS_LATE.push({ x, z, r: rad, edge: 120, surf: 2, tw: true, name: 'Frostbite Lake', lake: true }); }
   st.tAuthor = Math.round(performance.now() - t0);
@@ -1388,13 +1904,14 @@ function gen() {
   // 1. macro cone + sculpt
   macroFill();
   st.tFill = Math.round(performance.now() - t0);
+  for (const f of RIBS) applyRib(f);
   for (const f of MACRO) applyMacro(f);
   st.tMacro = Math.round(performance.now() - t0);
   // 2. roads and paved pads (trails carved afterwards win at every crossing)
   for (const r of ROAD_DEFS) if (!r.onTrail) carve(ROADS[r.id], { smooth: 30, bankK: 0, surf: 4, shMin: 7, shK: 0.35, crest: 120 });
   for (const p of ROAD_PADS) applyPad({ x: p.x, z: p.z, r: p.r, edge: 12, surf: p.surf, tilt: p.tilt });
   // 3. trails: cat-tracks and the Valley Loop first (they follow the ground), then freeride lines, groomers, main last
-  const order = ['loop', 'lowline', 'westcat', 'eastcat', 'highroad', 'cloudroad', 'jester', 'chutes', 'tinsel', 'pratfall', 'culdesac', 'gulch', 'quarry', 'glacier', 'turbine', 'rooftop', 'rails', 'park', 'halo', 'skyline', 'ridge', 'icicle', 'main'];
+  const order = ['loop', 'lowline', 'westcat', 'eastcat', 'highroad', 'cloudroad', 'jester', ...ALT_DEFS.map(a => a.id), 'chutes', 'tinsel', 'pratfall', 'culdesac', 'gulch', 'quarry', 'glacier', 'turbine', 'rooftop', 'rails', 'park', 'halo', 'skyline', 'ridge', 'icicle', 'main'];
   for (const t of TRAIL_DEFS) if (order.indexOf(t.id) < 0) order.push(t.id);
   for (const id of order) {
     const t = TRAIL_DEFS.find(d => d.id === id);
@@ -1413,6 +1930,12 @@ function gen() {
   for (const f of SETPIECES) if (f.t === 'cliff') applyCliff(f);
   for (const f of SETPIECES) if (f.t === 'mega') applyMega(f);
   for (const f of SETPIECES) { if (f.t === 'pipe') applyPipe(f); else if (f.t === 'qp') applyQP(f); }
+  // v8 course features: trenches, rollers, spines, wall rides / tunnels, pillows (kickers go on top of them)
+  for (const f of SETPIECES) if (f.t === 'trench') applyTrench(f);
+  for (const f of SETPIECES) if (f.t === 'roller') applyRoller(f);
+  for (const f of SETPIECES) if (f.t === 'spine') applySpine(f);
+  for (const f of SETPIECES) if (f.t === 'bank') applyBank(f);
+  for (const f of SETPIECES) if (f.t === 'lump') applyLump(f);
   for (const f of SETPIECES) if (f.t === 'kicker') applyKicker(f);
   // 7. building pads and prop clearances
   for (const p of PROPS) if (p.pad) applyPad({ x: p.x, z: p.z, r: p.pad, edge: 6, keepTrails: true });
@@ -1458,6 +1981,7 @@ function gen() {
   }
   BD = BS = BV = null;
   scatterAll();
+  for (const t of SCATTER_LATE) SCATTER.push(t);
   READY = true;
   authorGameplay();
   st.terrainMs = Math.round(performance.now() - t0);
@@ -1601,6 +2125,9 @@ function authorGameplay() {
     race('turbine_run', 'Turbine Ridge Run', 'turbines', 'turbine', sR('turbine', 250), L('turbine') - 10, 420, 4, 'The whole west spur under the turbines, off the Turbine Launch and down to the valley.'),
     race('high_road', 'High Road Rally', 'village', 'highroad', 4, L('highroad') - 8, 260, 3, 'Cat-track sprint round the sunny shoulder from Alpenglow to the observatory.'),
     race('cloud_road', 'Cloud Road Dash', 'bowl', 'cloudroad', 4, L('cloudroad') - 8, 300, 3, 'High and fast round the shady shoulder, from the bowl rim to the cliffs.'),
+    { id: 'gondola_cut_jam', name: 'Gondola Cut Rail Jam', type: 'trick', district: 'village', trail: 'gondola_cut', start: startS('gondola_cut', 4), finish: finS('gondola_cut', L('gondola_cut') - 10, 30), timeLimit: 45, targetScore: 9000, blurb: 'Down rails, a kink and a rainbow under the gondola. Link every grind.' },
+    { id: 'container_session', name: 'Container Yard Session', type: 'trick', district: 'base', trail: 'container_yard', start: startS('container_yard', 4), finish: finS('container_yard', L('container_yard') - 10, 30), timeLimit: 45, targetScore: 9000, blurb: 'Container boxes, the corridor and the Bus Gap above Bottom Town.' },
+    { id: 'ice_wall_jam', name: 'Ice Wall Jam', type: 'trick', district: 'lake', trail: 'ice_wall', start: startS('ice_wall', 4), finish: finS('ice_wall', L('ice_wall') - 10, 30), timeLimit: 45, targetScore: 8000, blurb: 'Wall ride left, wall ride right, spine transfer. Style it out.' },
     race('lowline_dash', 'Lowline Dash', 'base', 'lowline', 4, L('lowline') - 8, 300, 3, 'Valley cat-track from The Yard past the quarry rim to the Slush Dam.'),
   ];
   // rings: over each sizeable kicker, two along every mega's design line (apex + over the knuckle), and through set pieces
@@ -1613,6 +2140,7 @@ function authorGameplay() {
     RINGS.push({ x: r1(f.x + s * ua), y: r1(f.traj(ua)), z: r1(f.z + c * ua), name: f.name, mega: true, big: true });
     RINGS.push({ x: r1(f.x + s * ub), y: r1(f.traj(ub)), z: r1(f.z + c * ub), name: f.name + ' Sky Ring', mega: true, big: true });
   }
+  for (const q of RING_REQ) RINGS.push({ x: r1(q.x), y: r1(sampleH(q.x, q.z) + q.up), z: r1(q.z), name: q.name, big: !!q.big });
   const ringOn = (tr, r, up, nm) => { const q = onR(tr, r); RINGS.push({ x: r1(q.x), y: r1(height(q.x, q.z) + up), z: r1(q.z), name: nm }); };
   for (const r of [1600, 1700, 1800]) ringOn('icicle', r, 3.2, 'Ice Cave');
   for (const id of ['tinsel', 'turbine']) { const q = atR(PATHS[id], TRAIN.r); RINGS.push({ x: r1(q.x), y: r1(height(q.x, q.z) + 3.4), z: r1(q.z), name: 'Trestle' }); }
@@ -1814,6 +2342,7 @@ function placeholder(type, opts) {
 let ARTREF = null; const BUILD_ERR = {}; const USED_PH = new Set();
 function buildProp(type, opts) {
   let o = null;
+  const rt = resolveType(type); if (rt.kit) { try { return kitBuild(rt.type, opts || {}); } catch (e) { console.warn('MAP kit ' + type, e && e.message); } } else type = rt.type;
   const artHas = !ARTTYPES || ARTTYPES.has(type);
   if (ARTREF && typeof ARTREF.build === 'function' && artHas) {
     try { o = ARTREF.build(type, opts || {}); } catch (e) { if (!BUILD_ERR[type]) { BUILD_ERR[type] = 1; console.warn('MAP: ART.build(' + type + ') threw', e && e.message); } o = null; }
@@ -1826,9 +2355,9 @@ function buildProp(type, opts) {
 const CHM = 320, CHN = Math.round((MAXX - MINX) / CHM);
 const chunkOf = (x, z) => clamp(Math.floor((x - MINX) / CHM), 0, CHN - 1) + CHN * clamp(Math.floor((z - MINZ) / CHM), 0, CHN - 1);
 const CULL = []; let PROP_FAR = 1300;
-const TIER_SMALL = /^(floodlight|boulder|mailbox|picket_fence|fence|lamp_post|car|lawn_inflatable|flag|sign|checkpoint_gate|start_gate|finish_gate|mine_cart|snowman|pool_frozen|shop_stall|rail_candy|rail_flat|string_lights|train_track|fireworks_launcher|kicker_deco|crowd|bus|ice_sculpture|cave_entrance|dead_tree|cliff_rock)$/;
-const TIER_BIG = /^(house_gingerbread|house_wood|house_suburb|garage|cabin_log|lodge|church_bigtop|circus_tent|gondola_station|weather_station|water_tower|grandstand|billboard|snowcat)$/;
-const TIER_FAR = { small: 300, mid: 1200, big: 480 };
+const TIER_SMALL = /^(netting|wallride|banner_flag|light_pole|pipe_stack|floodlight|boulder|mailbox|picket_fence|fence|lamp_post|car|lawn_inflatable|flag|sign|checkpoint_gate|start_gate|finish_gate|mine_cart|snowman|pool_frozen|shop_stall|rail_candy|rail_flat|string_lights|train_track|fireworks_launcher|kicker_deco|crowd|bus|ice_sculpture|cave_entrance|dead_tree|cliff_rock)$/;
+const TIER_BIG = /^(start_hut|house_gingerbread|house_wood|house_suburb|garage|cabin_log|lodge|church_bigtop|circus_tent|gondola_station|weather_station|water_tower|grandstand|billboard|snowcat)$/;
+const TIER_FAR = { small: 300, mid: 950, big: 480 };
 function tierOf(type) { return TIER_SMALL.test(type) ? 'small' : TIER_BIG.test(type) ? 'big' : 'mid'; }
 // cheap far stand-in for a building: walls box + roof prism in the model's own colours (world space)
 const _lb = new THREE.Box3();
@@ -2005,6 +2534,260 @@ function updateLod(cx, cz, force) {
   return true;
 }
 
+// ------------------------------------------------------------------ v8 course kit: MAP's own geometry for course props
+// Used when ART does not provide a type (ART types are feature-detected through ART.types). Everything is built as one
+// vertex-coloured mesh per object on ART's shared prop material, so it merges into the same draw calls as ART's props.
+// canonical MAP type -> ART candidates. An entry may be [artName, rotFix, optsFix(o)] when ART's model is laid out differently.
+const KIT_ALIAS = {
+  container: ['shipping_container', 'container', 'cargo_container'], scaffold: ['scaffold_tower', 'scaffold', 'scaffolding'],
+  jumbo_screen: ['jumbo_screen', 'jumbotron', 'big_screen'], wallride: ['wallride', 'wallride_board', 'wall_ride'],
+  start_hut: [['start_hut', Math.PI], 'start_house'], banner_flag: ['banner_flag', 'feather_flag', 'feather_banner'], light_pole: ['light_tower', 'light_pole'],
+  netting: ['netting', ['safety_net', Math.PI / 2], 'race_netting', 'b_net'], pipe_stack: ['pipe_stack', 'pipes'],
+  gantry: ['gantry', 'course_gantry', ['light_rig', 0, o => ({ length: (o.width || 24) + 2.4 })]],
+};
+const KIT_ONLY = new Set(['snowshed', 'mine_roof', 'tunnel_portal']);   // shaped to MAP's own terrain cuts: always MAP geometry
+function resolveType(type) {
+  if (KIT_ONLY.has(type)) return { type, kit: true };
+  const al = KIT_ALIAS[type];
+  if (al && ARTTYPES) for (const e of al) { const a = Array.isArray(e) ? e : [e]; if (ARTTYPES.has(a[0])) return { type: a[0], kit: false, rot: a[1] || 0, fix: a[2] }; }
+  if (KIT[type] && !(ARTTYPES && ARTTYPES.has(type))) return { type, kit: true };
+  return { type, kit: false };
+}
+let PROPMAT = null;
+const _kc = new THREE.Color();
+class Kit {
+  constructor() { this.g = []; this.gl = []; this.col = []; this.rails = []; this.lights = []; }
+  _put(geo, hex, list, x, y, z, rx, ry, rz, glow) {
+    if (geo.attributes.uv) geo.deleteAttribute('uv');
+    if (rx || ry || rz) geo.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0, 'YXZ')));
+    geo.translate(x || 0, y || 0, z || 0);
+    const n = geo.attributes.position.count, a = new Float32Array(n * 3), p = geo.attributes.position.array; _kc.set(hex);
+    for (let i = 0; i < n; i++) { const ao = glow ? 1 : 0.8 + 0.2 * clamp(p[i * 3 + 1] / 1.4, 0, 1); a[i * 3] = _kc.r * ao; a[i * 3 + 1] = _kc.g * ao; a[i * 3 + 2] = _kc.b * Math.min(1, ao + 0.06); }
+    geo.setAttribute('color', new THREE.BufferAttribute(a, 3)); list.push(geo); return geo;
+  }
+  box(w, h, d, hex, x, y, z, rx, ry, rz) { return this._put(new THREE.BoxGeometry(w, h, d), hex, this.g, x, y, z, rx, ry, rz); }
+  cyl(rt, rb, h, seg, hex, x, y, z, rx, ry, rz) { return this._put(new THREE.CylinderGeometry(rt, rb, h, seg || 6), hex, this.g, x, y, z, rx, ry, rz); }
+  gbox(w, h, d, hex, x, y, z, rx, ry, rz) { return this._put(new THREE.BoxGeometry(w, h, d), hex, this.gl, x, y, z, rx, ry, rz, true); }
+  gsph(r, hex, x, y, z) { return this._put(new THREE.SphereGeometry(r, 6, 4), hex, this.gl, x, y, z, 0, 0, 0, true); }
+  beam(ax, ay, az, bx, by, bz, r, hex, seg) {
+    const d = new THREE.Vector3(bx - ax, by - ay, bz - az), len = d.length(); if (len < 1e-3) return;
+    const g = new THREE.CylinderGeometry(r, r, len, seg || 4);
+    g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())));
+    return this._put(g, hex, this.g, (ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+  }
+  // vertical wall strip through top[i] / bot[i] ([x,y,z] local), outward normal side nrm ([nx, nz]), both faces, cols per segment
+  strip(top, bot, nrm, cols, th) {
+    const n = top.length, pos = [], col = [], idx = []; th = th || 0.16;
+    for (const f of [1, -1]) {
+      const o = pos.length / 3;
+      for (let i = 0; i < n; i++) for (const P of [top[i], bot[i]]) { pos.push(P[0] + nrm[0] * th * (f > 0 ? 0.5 : -0.5), P[1], P[2] + nrm[1] * th * (f > 0 ? 0.5 : -0.5)); _kc.set(cols[Math.min(i, cols.length - 1)]); col.push(_kc.r, _kc.g, _kc.b); }
+      for (let i = 0; i < n - 1; i++) { const a = o + i * 2, b = a + 1, c = a + 2, d = a + 3; if (f > 0) idx.push(a, b, c, c, b, d); else idx.push(a, c, b, c, d, b); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+    this.g.push(g); return g;
+  }
+  collide(x, z, r, h) { this.col.push({ x, z, r, h }); }
+  done() {
+    const grp = new THREE.Group();
+    const mat = PROPMAT || (PROPMAT = (ARTREF && ARTREF.materials && ARTREF.materials.prop) || new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+    if (this.g.length) { const m = new THREE.Mesh(this.g.length > 1 ? THREE.BufferGeometryUtils.mergeBufferGeometries(this.g, false) : this.g[0], mat); m.name = 'body'; grp.add(m); }
+    if (this.gl.length) { const gm = this.gl.length > 1 ? THREE.BufferGeometryUtils.mergeBufferGeometries(this.gl, false) : this.gl[0]; const m = new THREE.Mesh(gm, GLOWMAT || (GLOWMAT = ARTGLOW || new THREE.MeshBasicMaterial({ vertexColors: true }))); m.userData.glow = true; m.name = 'glow'; grp.add(m); }
+    if (this.col.length) grp.userData.colliders = this.col;
+    if (this.rails.length) grp.userData.rails = this.rails;
+    grp.userData.kit = true;
+    return grp;
+  }
+}
+const INK = '#2B1B17', STEEL = '#5E6878', CONC = '#A7AEB9', SNOWC = '#F7FAFF', ORANGE = '#FF6A2B';
+const BOXCOLS = ['#C8372D', '#3E7CC4', '#2F6B4F', '#E3A93B', '#4E8F8C', '#E58C76'];
+const KIT = {
+  lip_paint(k, o) { // dye line + side poles on a kicker lip (local x across, slab follows the face via pitch)
+    const W = o.width || 14, c = o.color || '#2F7FE0';
+    k.box(W, 0.08, 0.9, c, 0, 0.04, -0.5); k.box(W, 0.08, 0.35, '#FFFFFF', 0, 0.05, -1.3);
+    for (const sx of [-1, 1]) { k.cyl(0.06, 0.06, 1.6, 4, INK, sx * (W / 2 + 0.6), 0.8, -0.4); k.box(0.05, 0.4, 0.6, c, sx * (W / 2 + 0.6), 1.4, -0.1); }
+  },
+  netting(k, o) { // orange race netting along local z
+    const L = o.length || 12;
+    for (let z = -L / 2; z <= L / 2 + 0.01; z += L / Math.max(1, Math.round(L / 3))) k.cyl(0.05, 0.05, 1.7, 4, INK, 0, 0.85, z);
+    k.box(0.05, 1.05, L, ORANGE, 0, 0.95, 0); k.box(0.07, 0.12, L, '#FFD8B8', 0, 1.5, 0); k.box(0.07, 0.1, L, '#B8401C', 0, 0.42, 0);
+  },
+  wallride(k, o) { // plywood wall-ride board along local x
+    const L = o.length || 10, c = BOXCOLS[(o.seed | 0) % BOXCOLS.length];
+    k.box(L, 3.4, 0.25, '#D8C6A3', 0, 1.9, 0); k.box(L, 0.5, 0.3, c, 0, 3.45, 0); k.box(L, 0.22, 0.3, INK, 0, 0.3, 0);
+    k.box(L * 0.3, 1.2, 0.3, '#FFFFFF', -L * 0.2, 1.9, -0.02); k.box(L * 0.18, 1.2, 0.3, c, L * 0.18, 1.9, -0.02, 0, 0, 0.3);
+    for (const x of [-L / 2 + 0.3, 0, L / 2 - 0.3]) k.box(0.2, 3.6, 0.6, '#8A5A3B', x, 1.8, 0.35);
+  },
+  container(k, o) {
+    const c = BOXCOLS[(o.variant | 0) % 4], L = 12.2, W = 2.5, Hc = 2.6;
+    k.box(W, Hc, L, c, 0, Hc / 2, 0);
+    for (let z = -L / 2 + 0.6; z < L / 2; z += 0.9) for (const sx of [-1, 1]) k.box(0.08, Hc - 0.3, 0.32, shadeHex(c, 0.82), sx * (W / 2 + 0.03), Hc / 2, z);
+    k.box(W + 0.06, 0.18, L + 0.06, shadeHex(c, 0.7), 0, 0.09, 0); k.box(W + 0.06, 0.16, L + 0.06, shadeHex(c, 0.75), 0, Hc - 0.08, 0);
+    k.box(W - 0.3, Hc - 0.4, 0.08, shadeHex(c, 0.85), 0, Hc / 2, L / 2 + 0.05); for (const x of [-0.5, 0.5]) k.box(0.06, Hc - 0.5, 0.1, '#D8D8D8', x, Hc / 2, L / 2 + 0.1);
+    k.box(W + 0.2, 0.35, L + 0.2, SNOWC, 0, Hc + 0.12, 0);
+    for (const z of [-4.6, -1.6, 1.6, 4.6]) k.collide(0, z, 1.5, Hc);
+  },
+  snowshed(k, o) { // roof slab of a snow-shed tunnel, spanning local x, length along z (bottom of the slab at y = 0)
+    const W = (o.width || 30) + 2, L = o.length || 10.4;
+    k.box(W + 6, 0.9, L, '#7C8494', 0, 0.45, 0); k.box(W + 8, 1.2, L + 0.1, SNOWC, 0, 1.45, 0);
+    k.box(W, 0.6, 0.8, '#6A7282', 0, -0.3, 0);
+    if (o.lights) for (const x of [-W * 0.25, W * 0.25]) k.gbox(1.6, 0.12, 0.5, '#FFE7A8', x, -0.05, 0);
+  },
+  mine_roof(k, o) {
+    const W = (o.width || 24) + 1, L = o.length || 10.4;
+    for (const z of [-L / 2 + 0.5, L / 2 - 0.5]) { k.box(W + 1, 0.7, 0.6, '#6E4A30', 0, -0.2, z); for (const sx of [-1, 1]) k.box(0.6, 9, 0.6, '#6E4A30', sx * W / 2, -4.6, z); }
+    for (let x = -W / 2; x <= W / 2; x += 1.3) k.box(1.2, 0.3, L, x % 2.6 < 1.3 ? '#8A5A3B' : '#7A4E33', x, 0.35, 0);
+    k.box(W + 1.6, 1, L + 0.3, SNOWC, 0, 1, 0);
+    if (o.lights) k.gsph(0.35, '#FFC46B', 0, -0.9, 0);
+  },
+  tunnel_portal(k, o) { // portal frame at a tunnel mouth: pillars both sides, header with hazard stripes, light bar
+    const W = (o.width || 30) + 2, Ht = o.height || 8, mine = o.mine;
+    const c1 = mine ? '#6E4A30' : CONC, c2 = mine ? '#8A5A3B' : '#8C93A0';
+    for (const sx of [-1, 1]) { k.box(2.4, Ht + 3, 2.4, c1, sx * (W / 2 + 0.6), (Ht + 3) / 2 - 1, 0); k.box(2.8, 0.6, 2.8, c2, sx * (W / 2 + 0.6), Ht + 2.2, 0); }
+    k.box(W + 4.6, 2.6, 2.2, c1, 0, Ht + 1.3, 0); k.box(W + 5.4, 0.9, 2.8, SNOWC, 0, Ht + 2.9, 0);
+    for (let x = -W / 2, i = 0; x < W / 2; x += 1.6, i++) k.box(0.8, 0.7, 0.1, i % 2 ? INK : '#F2C230', x + 0.4, Ht + 0.6, -1.15, 0, 0, 0.5);
+    k.box(W * 0.45, 1.3, 0.15, mine ? '#C4532E' : '#C8372D', 0, Ht + 1.6, -1.2);
+    for (let x = -W / 2 + 2; x <= W / 2 - 2; x += 4) k.gbox(0.9, 0.3, 0.3, '#FFE7A8', x, Ht - 0.1, -0.9);
+    if (!mine) for (const sx of [-1, 1]) k.box(0.5, 1.6, 0.5, '#F2C230', sx * (W / 2 - 0.6), 0.8, -1.6);
+  },
+  gantry(k, o) { // scaffold gantry over the run: two towers, a truss, a banner and a light bar (ride under it)
+    const W = o.width || 30, Ht = o.height || 8, c = BOXCOLS[(o.seed | 0) % 4];
+    for (const sx of [-1, 1]) {
+      const cx = sx * (W / 2 + 1.2);
+      for (const dx of [-1, 1]) for (const dz of [-1, 1]) k.cyl(0.09, 0.09, Ht + 4, 4, STEEL, cx + dx, (Ht + 4) / 2 - 3, dz);
+      for (let y = -1; y < Ht; y += 2.2) { k.beam(cx - 1, y, -1, cx + 1, y + 2.2, -1, 0.05, STEEL); k.beam(cx - 1, y, 1, cx + 1, y + 2.2, 1, 0.05, STEEL); k.box(2.2, 0.08, 2.2, '#8A5A3B', cx, y + 2.2, 0); }
+      k.box(2.4, 3.2, 0.1, c, cx, Ht - 3, -1.1); k.collide(cx, 0, 1.6, Ht + 1);
+    }
+    for (const y of [Ht, Ht + 1.6]) for (const z of [-0.8, 0.8]) k.cyl(0.11, 0.11, W + 4.4, 5, STEEL, 0, y, z, 0, 0, Math.PI / 2);
+    for (let x = -W / 2 - 2; x < W / 2 + 2; x += 2) { k.beam(x, Ht, -0.8, x + 2, Ht + 1.6, -0.8, 0.05, STEEL); k.beam(x, Ht, 0.8, x + 2, Ht + 1.6, 0.8, 0.05, STEEL); }
+    k.box(W * 0.7, 2.2, 0.12, '#FFFFFF', 0, Ht - 1.3, -0.9); k.box(W * 0.7, 0.4, 0.14, c, 0, Ht - 0.3, -0.92); k.box(W * 0.7, 0.4, 0.14, c, 0, Ht - 2.3, -0.92);
+    for (let i = 0; i < 6; i++) k.box(W * 0.07, 1.2, 0.16, i % 2 ? INK : c, -W * 0.25 + i * W * 0.1, Ht - 1.3, -0.95, 0, 0, 0.3);
+    for (let x = -W / 2 + 2; x <= W / 2 - 2; x += 5) { k.box(0.8, 0.5, 0.6, INK, x, Ht - 0.3, 0.6); k.gbox(0.6, 0.12, 0.45, '#FFF1C8', x, Ht - 0.6, 0.6); }
+  },
+  pipe_stack(k, o) {
+    const L = o.length || 14;
+    const P2 = [[-1.6, 1, '#E07B39'], [1.6, 1, '#9FB3C8'], [0, 2.7, '#C4532E']];
+    for (const [x, y, c] of P2) { k.cyl(1, 1, L, 10, c, x, y, 0, 0, 0, Math.PI / 2); k.cyl(0.7, 0.7, L + 0.05, 10, INK, x, y, 0, 0, 0, Math.PI / 2); }
+    k.box(L * 0.9, 0.4, 3.8, SNOWC, 0, 3.75, 0);
+  },
+  banner_flag(k, o) { // feather flag
+    const c = o.color || BOXCOLS[(o.seed | 0) % BOXCOLS.length], h = 4.6;
+    k.cyl(0.05, 0.06, h, 4, INK, 0, h / 2, 0);
+    for (let i = 0; i < 6; i++) { const y = 1.4 + i * 0.52, w = 0.9 - Math.abs(i - 2.5) * 0.06; k.box(0.05, 0.54, w, i % 3 === 1 ? '#FFFFFF' : c, 0, y, w / 2 + 0.05 + i * 0.01); }
+    k.box(0.1, 0.3, 0.5, INK, 0, 0.15, 0);
+  },
+  jumbo_screen(k, o) {
+    const c = BOXCOLS[(o.seed | 0) % 4];
+    for (const sx of [-1, 1]) { k.box(0.6, 9, 0.6, STEEL, sx * 4.4, 4.5, 0.6); k.collide(sx * 4.4, 0.6, 0.8, 9); }
+    k.box(10, 6, 0.8, INK, 0, 9, 0); k.box(10.4, 0.5, 1, c, 0, 12.2, 0); k.box(10.4, 0.5, 1, c, 0, 5.8, 0);
+    k.gbox(9, 5, 0.1, '#7FD3FF', 0, 9, -0.45); k.box(3, 1.2, 0.12, '#FFFFFF', -2, 10, -0.52); k.box(2.4, 1.2, 0.12, '#F2C230', 2.2, 8, -0.52);
+  },
+  scaffold(k, o) {
+    const Ht = 8 + ((o.seed | 0) % 3) * 2, c = BOXCOLS[(o.seed | 0) % BOXCOLS.length];
+    for (const dx of [-1.5, 1.5]) for (const dz of [-1.5, 1.5]) k.cyl(0.08, 0.08, Ht, 4, STEEL, dx, Ht / 2, dz);
+    for (let y = 2; y <= Ht; y += 2) { k.box(3.2, 0.12, 3.2, '#8A5A3B', 0, y, 0); k.beam(-1.5, y - 2, -1.5, 1.5, y, -1.5, 0.05, STEEL); k.beam(1.5, y - 2, 1.5, -1.5, y, 1.5, 0.05, STEEL); }
+    k.box(3.2, Ht * 0.45, 0.08, c, 0, Ht * 0.62, -1.6); k.box(2.2, Ht * 0.18, 0.1, '#FFFFFF', 0, Ht * 0.66, -1.65);
+    k.box(0.9, 0.5, 0.6, INK, 0, Ht + 0.3, 0); k.gbox(0.7, 0.1, 0.45, '#FFF1C8', 0, Ht + 0.02, 0);
+    k.collide(0, 0, 2.2, Ht);
+  },
+  light_pole(k, o) {
+    const Ht = o.height || 9;
+    k.cyl(0.12, 0.18, Ht, 6, STEEL, 0, Ht / 2, 0); k.box(3, 0.2, 0.2, STEEL, 0, Ht, 0);
+    for (const x of [-1.3, 1.3]) { k.box(0.8, 0.45, 0.6, INK, x, Ht - 0.15, 0); k.gbox(0.62, 0.1, 0.45, '#FFF1C8', x, Ht - 0.42, 0); }
+    k.box(0.5, 0.6, 0.5, CONC, 0, 0.3, 0); k.collide(0, 0, 0.35, Ht);
+  },
+  start_hut(k, o) {
+    const c = o.color || '#C8372D';
+    k.box(5, 3, 4, '#8A5A3B', 0, 1.5, 0); k.box(5.2, 0.6, 4.2, c, 0, 2.8, 0);
+    k.box(6, 0.4, 5.4, SNOWC, 0, 3.4, 0, 0.12, 0, 0); k.box(1.2, 2, 0.1, INK, 1.2, 1, -2.02);
+    k.gbox(1.6, 0.8, 0.1, '#FFD27A', -1.1, 1.8, -2.03);
+    k.cyl(0.05, 0.05, 6, 4, INK, 2.8, 3, 2); k.box(0.05, 0.9, 1.6, c, 2.8, 5.4, 2.82);
+    k.collide(0, 0, 3, 3.4);
+  },
+};
+function shadeHex(hex, k) { _kc.set(hex); _kc.multiplyScalar(k); return '#' + _kc.getHexString(); }
+function kitBuild(type, opts) { const k = new Kit(); KIT[type](k, opts || {}); const g = k.done(); g.userData.kitType = type; return g; }
+
+// ---- rails: tubes / boxes / logs on posts, following the snow, harvested into RAILS
+function buildCourseRails(merger) {
+  let n = 0;
+  for (const r of COURSE_RAILS) {
+    if (r.rideOn || !r.pts) continue;
+    const W = []; let prev = 0;
+    for (const [x, z, h, mode] of r.pts) { const y = mode === 'p' ? prev + h : sampleH(x, z) + h; W.push([x, y, z]); prev = y; }
+    // keep every point clear of the snow (a bump under a straight segment would bury it)
+    for (let i = 0; i < W.length - 1; i++) {
+      const [ax, ay, az] = W[i], [bx, by, bz] = W[i + 1];
+      let lift = 0; for (let t = 0.1; t < 1; t += 0.1) { const g = sampleH(lerp(ax, bx, t), lerp(az, bz, t)) + 0.32 - lerp(ay, by, t); if (g > lift) lift = g; }
+      if (lift > 0) { W[i][1] += lift; W[i + 1][1] += lift; }
+    }
+    const k = new Kit(), o = W[0], kind = r.kind, c = r.color;
+    const rad = kind === 'log' ? 0.24 : kind === 'pipe' ? 0.2 : 0.075;
+    for (let i = 0; i < W.length - 1; i++) {
+      const a = W[i], b = W[i + 1], ax = a[0] - o[0], ay = a[1] - o[1], az = a[2] - o[2], bx = b[0] - o[0], by = b[1] - o[1], bz = b[2] - o[2];
+      if (kind === 'box') {
+        const len = hyp(bx - ax, bz - az), L3 = Math.hypot(bx - ax, by - ay, bz - az), hd = Math.atan2(bx - ax, bz - az), pitch = Math.atan2(ay - by, len);
+        k.box(0.55, 0.16, L3, '#C9CED6', (ax + bx) / 2, (ay + by) / 2 - 0.08, (az + bz) / 2, pitch, hd, 0);
+        k.box(0.62, 0.28, L3 + 0.05, c === '#2B1B17' ? '#F2C230' : c, (ax + bx) / 2, (ay + by) / 2 - 0.3, (az + bz) / 2, pitch, hd, 0);
+      } else if (kind === 'log') k.beam(ax, ay - rad, az, bx, by - rad, bz, rad, i % 2 ? '#7A4E33' : '#8A5A3B', 7);
+      else if (kind === 'fence') { k.beam(ax, ay - 0.05, az, bx, by - 0.05, bz, 0.08, '#F6F0E1', 5); }
+      else k.beam(ax, ay - rad, az, bx, by - rad, bz, rad, c, 6);
+      RAILS.push({ a: [r1(a[0]), +(a[1]).toFixed(2), r1(a[2])], b: [r1(b[0]), +(b[1]).toFixed(2), r1(b[2])], type: 'course_' + kind, name: r.name });
+      // posts (and pickets for a fence rail)
+      const len = Math.hypot(bx - ax, bz - az), np = Math.max(1, Math.round(len / (kind === 'fence' ? 1.2 : 3.2)));
+      for (let j = 0; j <= np; j++) {
+        if (j === 0 && i > 0) continue;
+        const t = j / np, px = lerp(ax, bx, t), pz = lerp(az, bz, t), py = lerp(ay, by, t), gy = sampleH(px + o[0], pz + o[2]) - o[1];
+        const top = py - (kind === 'box' ? 0.4 : rad * 2), hgt = top - gy + 0.3; if (hgt < 0.05) continue;
+        if (kind === 'fence') k.box(0.12, hgt + 0.25, 0.1, '#F6F0E1', px, gy + (hgt + 0.25) / 2 - 0.3, pz);
+        else if (kind === 'log') { if (j === 0 || j === np) k.box(0.3, hgt, 0.9, '#6E4A30', px, gy + hgt / 2 - 0.3, pz, 0, Math.atan2(bx - ax, bz - az), 0); }
+        else { k.cyl(0.055, 0.055, hgt, 4, kind === 'box' ? STEEL : INK, px, gy + hgt / 2 - 0.3, pz); k.box(0.5, 0.06, 0.5, STEEL, px, gy - 0.25, pz); }
+      }
+    }
+    const obj = k.done(); obj.position.set(o[0], o[1], o[2]); obj.updateMatrixWorld(true); merger.add(obj, 'small'); n++;
+  }
+  return n;
+}
+// ---- edge poles: one merged mesh per 320 m chunk
+function buildMarkers(merger) {
+  const by = new Map();
+  for (const m of MARKERS) { const ch = chunkOf(m.x, m.z); let a = by.get(ch); if (!a) by.set(ch, a = []); a.push(m); }
+  for (const [, list] of by) {
+    const k = new Kit(), o = list[0], oy = sampleH(o.x, o.z);
+    for (const m of list) {
+      const x = m.x - o.x, z = m.z - o.z, y = sampleH(m.x, m.z) - oy - 0.3, h = m.h;
+      k.cyl(0.055, 0.07, h + 0.3, 4, '#FFFFFF', x, y + (h + 0.3) / 2, z);
+      k.cyl(0.075, 0.075, 0.55, 4, m.color, x, y + h + 0.05, z); k.cyl(0.075, 0.075, 0.18, 4, INK, x, y + h - 0.5, z);
+      if (m.flag) k.box(0.04, 0.42, 0.75, m.color, x, y + h, z + 0.4);
+    }
+    const obj = k.done(); obj.position.set(o.x, oy, o.z); obj.updateMatrixWorld(true); merger.add(obj, 'mid');
+  }
+  return by.size;
+}
+
+// ---- built-jump side walls: every man-made kicker gets painted side boards that follow its profile (SSX-style built hits)
+const KSIDE = { resort: ['#3E7CC4', '#FFFFFF'], park: ['#FF6A2B', '#2B1B17'], industrial: ['#F2C230', '#2B1B17'], ice: ['#6FB3D9', '#FFFFFF'], suburb: ['#C8372D', '#FFFFFF'], forest: ['#8A5A3B', '#C49A6C'], canyon: ['#C4532E', '#F0B060'], village: ['#B8743F', '#F6F0E1'], cat: ['#E3A93B', '#2B1B17'] };
+function buildKickerSides(merger) {
+  let n = 0;
+  for (const f of SETPIECES) {
+    if (f.t !== 'kicker' || f.natural || f.H < 1.5 || f.surf === 1) continue;
+    const sx = Math.sin(f.hd), cz = Math.cos(f.hd), nx = cz, nz = -sx, hw = f.w / 2 + 0.25;
+    const th = f.theme || (f.course ? 'park' : 'resort'), C = KSIDE[th] || KSIDE.park;
+    const uEnd = f.gap ? 0.5 : (f.T || 0) > 0 ? f.T : 0.5, k = new Kit(), ox = f.x, oz = f.z, oy = sampleH(f.x, f.z);
+    for (const sd of [-1, 1]) {
+      const top = [], bot = [], cols = []; let i = 0;
+      for (let u = -f.L + 0.5; u <= uEnd + 0.01; u += 1.2, i++) {
+        const cxw = f.x + sx * u + nx * sd * hw, czw = f.z + cz * u + nz * sd * hw;
+        const tp = sampleH(cxw - nx * sd * 0.8, czw - nz * sd * 0.8) + 0.6, bt = Math.min(tp - 0.6, sampleH(cxw + nx * sd * 1.2, czw + nz * sd * 1.2) - 0.5);
+        top.push([cxw - ox, tp - oy, czw - oz]); bot.push([cxw - ox, bt - oy, czw - oz]); cols.push(Math.floor(i / 2) % 2 ? C[1] : C[0]);
+      }
+      if (top.length > 2) k.strip(top, bot, [nx * sd, nz * sd], cols, 0.18);
+    }
+    if (!k.g.length) continue;
+    const obj = k.done(); obj.position.set(ox, oy, oz); obj.updateMatrixWorld(true); merger.add(obj, 'mid'); n++;
+  }
+  return n;
+}
+
 // ------------------------------------------------------------------ terrain meshes: 12 x 12 chunks, coarse (8 m) always, fine (4 m) built near the camera
 const _col = new THREE.Color(), _c2 = new THREE.Color();
 function terrainColorFallback(sid, slope, h, x, z, out) {
@@ -2030,7 +2813,7 @@ function makeTile(x0, z0, size, st, colorFn, soft) {
   const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3), sur = new Float32Array(nv);
   const rIn = new Uint8Array(cols * rows), HS = new Float32Array(cols * rows);
   let v = 0;
-  const e = 8;   // same normal footprint at every level, so LOD seams don't show in the toon shading
+  const e = st <= 4 ? 2.5 : st <= 8 ? 5 : 8;   // v8: tighter normals on the near levels so kickers, rollers and berms read
   const put = (x, z, y, dy) => {
     const gx = (sampleH(x + e, z) - sampleH(x - e, z)) / (2 * e), gz = (sampleH(x, z + e) - sampleH(x, z - e)) / (2 * e), l = Math.hypot(gx, 1, gz);
     const nx = -gx / l, ny = 1 / l, nz = -gz / l;
@@ -2270,6 +3053,7 @@ function buildGondola(root, merger, GONDOLA) {
       const s = c.s + t * 6, ss2 = s % (total * 2), up = ss2 > total, d = up ? total * 2 - ss2 : ss2;
       posAt(d, tmp); const off = up ? 3 : -3;
       c.obj.position.set(tmp.x + Math.cos(tmp.h) * off, tmp.y, tmp.z - Math.sin(tmp.h) * off); c.obj.rotation.y = tmp.h;
+      const ddx = c.obj.position.x - _lodPos.x, ddz = c.obj.position.z - _lodPos.z; c.obj.visible = ddx * ddx + ddz * ddz < 820 * 820;   // v8: far cabins are specks: skip their draw calls
     }
   };
   anim(0); cabins.userData.animate = anim; ANIM.push(anim);
@@ -2312,7 +3096,7 @@ function buildRotors(root) {
 
 // ------------------------------------------------------------------ night lights
 let ARTGLOW = null; const _box = new THREE.Box3(), _sz = new THREE.Vector3(), _ctr = new THREE.Vector3();
-const LIGHT_R = { floodlight: 34, wind_turbine: 10, lamp_post: 13, string_lights: 7, house_gingerbread: 9, house_wood: 9, house_suburb: 9, lodge: 16, church_bigtop: 14, shop_stall: 7, gondola_station: 12, weather_station: 10, observatory: 14, cabin_log: 8, garage: 7, banner_arch: 9 };
+const LIGHT_R = { light_pole: 18, gantry: 10, snowshed: 9, mine_roof: 8, tunnel_portal: 10, jumbo_screen: 12, scaffold: 10, start_hut: 8, floodlight: 34, wind_turbine: 10, lamp_post: 13, string_lights: 7, house_gingerbread: 9, house_wood: 9, house_suburb: 9, lodge: 16, church_bigtop: 14, shop_stall: 7, gondola_station: 12, weather_station: 10, observatory: 14, cabin_log: 8, garage: 7, banner_arch: 9 };
 function glowColorOf(o) {
   const c = o.geometry.attributes.color; if (!c) return '#FFD27A';
   let r = 0, g = 0, b = 0; const n = Math.min(c.count, 60), step = Math.max(1, (c.count / n) | 0); let k = 0;
@@ -2366,8 +3150,12 @@ function build(scene, ART, onProgress) {
   const tP = performance.now();
   const merger = new Merger(), lmMerger = new Merger({ global: true });
   const counts = {};
+  const TPL = new Map();
   for (const p of PROPS) {
-    const obj = buildProp(p.type, p.opts);
+    let obj;
+    if (!p._rf) { p._rf = 1; const rt = resolveType(p.type); if (!rt.kit) { if (rt.rot) p.rot += rt.rot; if (rt.fix) p.opts = Object.assign({}, p.opts, rt.fix(p.opts)); } }
+    if (p.course && !p.rideOn) { const o = p.opts, key = p.type + '|' + (o.variant | 0) + '|' + ((o.seed | 0) % 3) + '|' + (o.length || '') + '|' + (o.width || '') + '|' + (o.text || '') + '|' + (o.color || '') + '|' + (o.lights ? 1 : 0) + '|' + (o.scale || ''); let t = TPL.get(key); if (!t) { t = buildProp(p.type, o); TPL.set(key, t); } obj = t.clone(); }
+    else obj = buildProp(p.type, p.opts);
     let y = sampleH(p.x, p.z);
     if (p.deckBridge) { const d = DECKS.find(q => q.name === p.deckBridge.name); y = (d.y0 + d.y1) / 2; p.pitch = Math.atan2(d.y0 - d.y1, d.len); }
     else if (p.trainBridge) y = trainBridgeY(p.trainBridge);
@@ -2382,6 +3170,17 @@ function build(scene, ART, onProgress) {
       const f = p.onMega, sx = Math.sin(f.hd), cz = Math.cos(f.hd), y0 = f._P[f.A - f.L], y1 = f._P[f.A];
       p.x = f.x - sx * f.L / 2; p.z = f.z - cz * f.L / 2; y = (y0 + y1) / 2 - 0.2; p.pitch = Math.atan2(y0 - y1, f.L);
     }
+    else if (p.onLip) { const f = p.onLip, sx = Math.sin(f.hd), cz = Math.cos(f.hd), h0 = sampleH(f.x - sx * 0.6, f.z - cz * 0.6), h1 = sampleH(f.x - sx * 2.6, f.z - cz * 2.6); p.x = f.x - sx * 0.6; p.z = f.z - cz * 0.6; p.rot = f.hd; y = h0 + 0.02; p.pitch = -Math.atan((h0 - h1) / 2); }
+    else if (p.roofOf != null) y = sampleH(p.x, p.z) + p.roofOf;
+    else if (p.rideOn) {
+      const ro = p.rideOn, sx = Math.sin(p.rot), cz = Math.cos(p.rot);
+      obj.position.set(0, 0, 0); obj.rotation.set(0, 0, 0); obj.updateMatrixWorld(true); _box.setFromObject(obj);
+      const top = _box.max.y, z0 = _box.min.z, z1 = _box.max.z, L = z1 - z0;
+      const g = (sampleH(p.x, p.z) - sampleH(p.x + sx * L, p.z + cz * L)) / L, a = Math.atan(Math.max(0, g) * ro.k);
+      p.x -= sx * z0 * Math.cos(a); p.z -= cz * z0 * Math.cos(a); p.pitch = a;
+      y = sampleH(p.x + sx * z0, p.z + cz * z0) + ro.h0 - (top * Math.cos(a) - z0 * Math.sin(a));
+      p._ride = { top, z0, z1 };
+    }
     else if (p.damOf) { const f = p.damOf; p.x = f.x + Math.sin(f.hd) * 3; p.z = f.z + Math.cos(f.hd) * 3; y = f.lipY - 1; }
     else if (p.pad) y = sampleH(p.x, p.z);
     else {
@@ -2393,6 +3192,8 @@ function build(scene, ART, onProgress) {
     if (p.log) { obj.rotation.set(0, p.rot, Math.PI / 2, 'YXZ'); obj.position.y += 0.5; }
     if (p.track) { const [x0, z0, x1, z1] = p.track, a = sampleH(x0, z0), b = sampleH(x1, z1), L = hyp(x1 - x0, z1 - z0); obj.position.y = (a + b) / 2; obj.rotation.set(-Math.atan2(b - a, L), p.rot, 0, 'YXZ'); }
     obj.updateMatrixWorld(true);
+    if (p._ride) { const { top, z0, z1 } = p._ride, A = xf(obj.matrixWorld, 0, top + 0.03, z0 + 0.4), a = [r1(A.x), +A.y.toFixed(2), r1(A.z)], B = xf(obj.matrixWorld, 0, top + 0.03, z1 - 0.3); RAILS.push({ a, b: [r1(B.x), +B.y.toFixed(2), r1(B.z)], type: 'course_box', name: p.type === 'bus' ? 'Bus Roof' : p.type === 'car' ? 'Car Roof' : 'Container' }); }
+    if (p.stackOf > 1) { _box.setFromObject(obj); const top = obj.clone(); top.position.y += _box.max.y - _box.min.y - 0.25; top.rotation.y += 0.06; top.updateMatrixWorld(true); merger.add(top, tierOf(p.type)); }
     harvest(obj, { type: p.type, noCollide: p.noCollide || p.arch || p.damOf || p.type === 'banner_arch' || p.type === 'string_lights' || /kicker_deco/.test(p.type) });
     if (p.arch) {
       const ud = obj.userData; let got = 0;
@@ -2422,6 +3223,8 @@ function build(scene, ART, onProgress) {
     placeGate('finish_gate', ev.finish.x, ev.finish.z, fq.hd, { text: 'FINISH', length: Math.round(clamp(ev.finish.r * 1.3, 16, 46)) });
     if (ev.type === 'slalom' && ev.gates) for (const g of ev.gates) placeGate('checkpoint_gate', g.x, g.z, g.heading, { length: 11, variant: g.side > 0 ? 0 : 1, text: 'SLALOM' });
   }
+  MAP.stats.courseRails = buildCourseRails(merger); MAP.stats.markerChunks = buildMarkers(merger); MAP.stats.markers = MARKERS.length; MAP.stats.kickerSides = buildKickerSides(merger);
+  for (const L of LANDMARKS_LATE) LANDMARKS.push({ name: L.name, type: L.type, x: r1(L.x), z: r1(L.z), y: r1(sampleH(L.x, L.z)) });
   MAP.stats.propsMs = Math.round(performance.now() - tP);
   prog(0.75, 'Planting Pinecrest Woods');
   const tI = performance.now();
@@ -2590,7 +3393,7 @@ function minimap(ctx, w, h) {
 const MAP = {
   build,
   bounds: { minX: MINX, maxX: MAXX, minZ: MINZ, maxZ: MAXZ },
-  name: 'Thunderhead Peak', version: 6,
+  name: 'Thunderhead Peak', version: 8,
   center: { x: 0, z: 0 }, baseRadius: BASE_R, summit: { x: 0, z: 0, y: 2000 }, playRadius: 3720,
   height, normal, surface,
   districts: DISTRICTS, districtAt,
@@ -2610,7 +3413,10 @@ const MAP = {
   prepareAt(x, z) { updateLod(x, z, true); updateTerrainLod(x, z, 99); },
   updateLod: (x, z) => { updateLod(x, z, true); updateTerrainLod(x, z, 99); },
   setLodDistance(d, propFar, fineR, midR, lowR) { if (d) LOD_NEAR = d; if (propFar) PROP_FAR = propFar; if (fineR) FINE_R = fineR; if (midR) MID_R = midR; if (lowR) LOW_R = lowR; updateLod(_lodPos.x, _lodPos.z, true); },
-  setPieces: () => SETPIECES.map(f => ({ type: f.t, name: f.name, x: f.x != null ? f.x : (f.a[0] + f.b[0]) / 2, z: f.z != null ? f.z : (f.a[1] + f.b[1]) / 2, heading: f.hd || 0, H: f.H || f.Hk || f.drop || 0, gap: f.G || f.gap || 0, lipY: f.lipY })),
+  setPieces: () => SETPIECES.map(f => { let x = f.x, z = f.z, hd = f.hd || 0; if (x == null && f.a) { x = (f.a[0] + f.b[0]) / 2; z = (f.a[1] + f.b[1]) / 2; } else if (x == null && f.trail) { const q = pathAt(PATHS[f.trail], f.s != null ? f.s : (f.s0 + f.s1) / 2); x = q.x; z = q.z; hd = q.hd; } return { type: f.t, name: f.name, x, z, heading: hd, H: f.H || f.Hk || f.drop || 0, gap: f.G || f.gap || 0, lipY: f.lipY, width: f.w, trail: f.trail, hip: f.hip, tunnel: !!f.tunnel }; }),
+  courses: () => { if (!READY) gen(); const out = {}; for (const id in COURSE_LOG) out[id] = { hits: COURSE_LOG[id].slice(), sections: COURSE_SECTIONS.filter(s => s.trail === id) }; return out; },
+  courseSections: () => COURSE_SECTIONS,
+  _occ: id => { const w = []; trailOcc(id, w); return w; },
   // designSpeed (m/s) = take-off speed that lands ~12 m past the knuckle; airTime (s) and peakOver (m, highest point above the
   // ground below) are for that speed at gravity = designGravity. flights = the same check at 16-25 m/s.
   megaKickers: () => SETPIECES.filter(f => f.t === 'mega').map(f => ({ name: f.name, x: +f.x.toFixed(1), z: +f.z.toFixed(1), heading: +f.hd.toFixed(3), lipY: +f.lipY.toFixed(1), lipHeight: f.Hk, lipAngle: f.lipAngle, gap: f.G, knuckleY: +f._P[clamp(Math.round(f.G + f.A), 0, f._n - 1)].toFixed(1), landSlope: +f.sL.toFixed(2), landLength: f.LL, approachGrade: +f.gA.toFixed(2), width: f.w, trail: f.trail, designSpeed: f.designSpeed, designGravity: MEGA_G, airTime: f.airTime, peakOver: f.peakOver, flights: f.flights })),

@@ -54,6 +54,99 @@ function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save));
 // ---------------------------------------------------------------- world wrapper (degrades gracefully if MAP lacks members)
 const W = {};
 const _nTmp = new V3();
+// ---------------------------------------------------------------- v8 course features: rails (chains, kinks, rainbows, boxes), wall rides, tunnels
+// MAP.rails: [{ a:[x,y,z], b:[x,y,z], type? }] segments and/or [{ points:[[x,y,z],...], type?, kind? }] polylines.
+// Segments that meet end to end (kinked / rainbow / curved rails built from pieces) are linked so a grind carries on.
+function railKindOf(r) {
+  const t = String((r && (r.kind || r.railType || r.type || r.style)) || '').toLowerCase();
+  return /box|ledge|bench|table|picnic|planter|container|roof/.test(t) ? 'box' : /rainbow|arch/.test(t) ? 'rainbow' : /kink|down|stair/.test(t) ? 'kink' : /pipe/.test(t) ? 'pipe' : 'rail';
+}
+function buildRails(M) {
+  const out = [];
+  const arr = v => Array.isArray(v) && v.length >= 3 && v.every(q => isFinite(q)) ? new V3(+v[0], +v[1], +v[2]) : (v && isFinite(v.x) && isFinite(v.y) && isFinite(v.z) ? new V3(+v.x, +v.y, +v.z) : null);
+  const seg = (a, b, src, chain) => {
+    const d = b.clone().sub(a), len = d.length(); if (!(len > 0.05)) return null;
+    const r = { a, b, dir: d.multiplyScalar(1 / len), len, mid: a.clone().add(b).multiplyScalar(0.5), kind: railKindOf(src), name: (src && src.name) || '', width: +(src && (src.width || src.w)) || 0,
+      next: null, nextFlip: false, prev: null, prevFlip: false, chain: chain || 0 };
+    if (r.kind === 'box' && !r.width) r.width = 0.9;
+    out.push(r); return r;
+  };
+  let chainId = 1;
+  for (const r of (Array.isArray(M.rails) ? M.rails : [])) {
+    if (!r) continue;
+    if (Array.isArray(r.points) && r.points.length >= 2) {
+      const pts = r.points.map(arr).filter(Boolean); let prev = null; const cid = chainId++;
+      for (let i = 1; i < pts.length; i++) { const s = seg(pts[i - 1], pts[i], r, cid); if (!s) continue; if (prev) { prev.next = s; s.prev = prev; } prev = s; }
+    } else { const a = arr(r.a), b = arr(r.b); if (a && b) seg(a, b, r, 0); }
+  }
+  // link loose segments whose ends meet (within 0.6 m) and carry on roughly the same way (< 70 deg)
+  const key = p => Math.round(p.x / 2) + ',' + Math.round(p.z / 2), ends = new Map();
+  const addEnd = (p, r, isB) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const k = (Math.round(p.x / 2) + i) + ',' + (Math.round(p.z / 2) + j); if (!ends.has(k)) ends.set(k, []); ends.get(k).push({ r, isB }); } };
+  for (const r of out) { addEnd(r.a, r, false); addEnd(r.b, r, true); }
+  for (const r of out) {
+    for (const isB of [true, false]) {
+      if (isB ? r.next : r.prev) continue;
+      const p = isB ? r.b : r.a, out1 = isB ? r.dir : r.dir.clone().negate(); let best = null, bd = 0.36;
+      for (const e of ends.get(key(p)) || []) {
+        if (e.r === r) continue; const q = e.isB ? e.r.b : e.r.a; const d2 = q.distanceToSquared(p); if (d2 > bd) continue;
+        const into = e.isB ? e.r.dir.clone().negate() : e.r.dir; // direction you'd travel along e.r leaving that end
+        if (into.dot(out1) < 0.34) continue; best = e; bd = d2;
+      }
+      if (!best) continue;
+      // isB: leaving r at b. If we arrive at best's a we travel + along it (no flip); at its b we travel - (flip)
+      if (isB) { r.next = best.r; r.nextFlip = best.isB; } else { r.prev = best.r; r.prevFlip = !best.isB; }
+    }
+  }
+  // a rail piece is part of a kinked/rainbow line when a neighbour bends it
+  for (const r of out) if (r.kind === 'rail' && r.len < 20) { const o = r.next || r.prev; if (o && o.len < 20) { const dy0 = r.dir.y, dy1 = o.dir.y * ((r.next ? r.nextFlip : r.prevFlip) ? -1 : 1); if (Math.abs(dy0 - dy1) > 0.12) r.kind = 'kink'; } }
+  return out.filter(r => r.len > 1 || r.next || r.prev);
+}
+// MAP.wallRides / MAP.walls: [{ a:[x,(y),z], b:[x,(y),z], h?|height?, y?|base?, normal?:[nx,nz] | side?: 1|-1 | twoSided? }]
+// Board walls, concrete walls, billboards, tree stumps... ridden along their face. No data: steep terrain walls still count.
+function buildWalls(M) {
+  let src = null; try { src = typeof M.wallRides === 'function' ? M.wallRides() : M.wallRides || M.walls; } catch (e) { }
+  const out = [];
+  for (const w of (Array.isArray(src) ? src : [])) {
+    if (!w) continue; const a = w.a || (w.points && w.points[0]), b = w.b || (w.points && w.points[w.points.length - 1]); if (!a || !b) continue;
+    const ax = +a[0], az = +(a.length > 2 ? a[2] : a[1]), bx = +b[0], bz = +(b.length > 2 ? b[2] : b[1]); if (!isFinite(ax + az + bx + bz)) continue;
+    const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz); if (len < 2) continue;
+    const ux = dx / len, uz = dz / len;
+    let nx = uz, nz = -ux, two = true; // right-hand normal; a wall is two-sided unless told which way it faces
+    const nn = w.normal || w.n; if (nn && isFinite(nn[0])) { const l = Math.hypot(nn[0], nn.length > 2 ? nn[2] : nn[1]) || 1; nx = nn[0] / l; nz = (nn.length > 2 ? nn[2] : nn[1]) / l; two = false; }
+    else if (w.side === -1 || w.side === 1) { nx *= w.side; nz *= w.side; two = false; }
+    if (w.twoSided === true) two = true;
+    const y0a = a.length > 2 && isFinite(+a[1]) ? +a[1] : null, y0b = b.length > 2 && isFinite(+b[1]) ? +b[1] : null, base = isFinite(+w.y) ? +w.y : isFinite(+w.base) ? +w.base : null;
+    out.push({ ax, az, ux, uz, nx, nz, len, two, h: +w.h || +w.height || 6, ya: base != null ? base : y0a, yb: base != null ? base : y0b, name: w.name || '', mx: ax + dx / 2, mz: az + dz / 2, t: -9 });
+  }
+  return out;
+}
+function wallBase(w, t) { // ground height at the foot of the wall at distance t along it
+  if (w.ya != null && w.yb != null) return lerp(w.ya, w.yb, clamp(t / w.len, 0, 1));
+  return W.height(w.ax + w.ux * t, w.az + w.uz * t);
+}
+// MAP.tunnels: [{ a:[x,(y),z], b:[x,(y),z], r?|radius?|w?, h? }] or { points } : camera stays inside, no "big air" pull-back
+function buildTunnels(M) {
+  let src = null; try { src = typeof M.tunnels === 'function' ? M.tunnels() : M.tunnels; } catch (e) { }
+  const out = [];
+  for (const t of (Array.isArray(src) ? src : [])) {
+    if (!t) continue; const pts = Array.isArray(t.points) && t.points.length >= 2 ? t.points : t.a && t.b ? [t.a, t.b] : null; if (!pts) continue;
+    const r = +t.r || +t.radius || (+t.w || +t.width || 10) / 2, h = +t.h || +t.height || r * 1.2;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i]; const ax = +a[0], az = +(a.length > 2 ? a[2] : a[1]), bx = +b[0], bz = +(b.length > 2 ? b[2] : b[1]);
+      const len = Math.hypot(bx - ax, bz - az); if (!(len > 0.5)) continue;
+      out.push({ ax, az, ux: (bx - ax) / len, uz: (bz - az) / len, len, r, h, mx: (ax + bx) / 2, mz: (az + bz) / 2 });
+    }
+  }
+  return out;
+}
+function tunnelAt(x, z) {
+  const T = W.tunnels; if (!T || !T.length) return null;
+  for (let i = 0; i < T.length; i++) {
+    const t = T[i], dx = x - t.ax, dz = z - t.az, u = dx * t.ux + dz * t.uz; if (u < -2 || u > t.len + 2) continue;
+    if (Math.abs(dx * t.uz - dz * t.ux) < t.r) return t;
+  }
+  return null;
+}
 function setupWorld() {
   const M = MAPX;
   const b = M.bounds && isFinite(M.bounds.minX) ? M.bounds : { minX: -1900, maxX: 1900, minZ: -1900, maxZ: 1900 };
@@ -94,10 +187,9 @@ function setupWorld() {
       return out;
     };
   }
-  W.rails = (Array.isArray(M.rails) ? M.rails : []).filter(r => r && r.a && r.b && r.a.length >= 3 && r.b.length >= 3).map(r => {
-    const a = new V3(r.a[0], r.a[1], r.a[2]), bb = new V3(r.b[0], r.b[1], r.b[2]); const d = bb.clone().sub(a); const len = d.length();
-    return { a, b: bb, dir: d.multiplyScalar(1 / (len || 1)), len, mid: a.clone().add(bb).multiplyScalar(0.5) };
-  }).filter(r => r.len > 1);
+  W.rails = buildRails(M);
+  W.walls = buildWalls(M); W.spines = []; W.banks = []; W.wallBanks = [];
+  W.tunnels = buildTunnels(M);
   W.rings = (Array.isArray(M.rings) ? M.rings : []).filter(r => isFinite(r.x) && isFinite(r.z)).map(r => ({ x: r.x, y: isFinite(r.y) ? r.y : W.height(r.x, r.z) + 4, z: r.z, t: -99, name: r.name || '', big: !!(r.big || r.mega), heading: isFinite(r.heading) ? r.heading : null }));
   W.boostPads = (Array.isArray(M.boostPads) ? M.boostPads : []).filter(p => isFinite(p.x) && isFinite(p.z)).map(p => ({ x: p.x, z: p.z, heading: p.heading || 0, t: -99 }));
   const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
@@ -119,8 +211,19 @@ function setupWorld() {
     lipAngle: isFinite(+m.lipAngle) ? +m.lipAngle : 24, lipHeight: +m.lipHeight || +m.lipH || 8, designSpeed: +m.designSpeed || 0 }));
   // kicker lips (optional MAP extra): the only places besides cliffs, drops and pipe walls where you leave the snow
   let sp = null; try { sp = typeof M.setPieces === 'function' ? M.setPieces() : M.setPieces; } catch (e) { }
-  W.lips = (Array.isArray(sp) ? sp : []).filter(f => f && (f.type === 'kicker' || f.type === 'mega') && isFinite(f.x) && isFinite(f.z) && isFinite(f.heading))
-    .map(f => ({ x: +f.x, z: +f.z, hx: Math.sin(f.heading), hz: Math.cos(f.heading), hw: (+f.width || +f.w || (f.type === 'mega' ? 30 : 22)) * 0.5 + 3, mega: f.type === 'mega' }));
+  // v8: SSX-style features. Hips, spines, step-ups and gap jumps are launch lips too (the type is kept for trick names)
+  const LIP_TYPES = ['kicker', 'mega', 'hip', 'step', 'stepup', 'gap', 'table', 'launch', 'drop'];
+  const spl = (Array.isArray(sp) ? sp : []).filter(f => f && isFinite(f.x) && isFinite(f.z));
+  W.lips = spl.filter(f => LIP_TYPES.includes(f.type) && isFinite(f.heading))
+    .map(f => ({ x: +f.x, z: +f.z, hx: Math.sin(f.heading), hz: Math.cos(f.heading), hw: (+f.width || +f.w || (f.type === 'mega' ? 30 : 22)) * 0.5 + 3, mega: f.type === 'mega', type: f.hip || /\bhip\b/i.test(f.name || '') ? 'hip' : f.type, name: f.name || '' }));
+  // spines (a ridge down the middle of a run: hop it from one lane to the other) and banks (wall rides, berms, tunnel walls)
+  W.spines = spl.filter(f => f.type === 'spine' && isFinite(f.heading)).map(f => ({ x: +f.x, z: +f.z, hx: Math.sin(f.heading), hz: Math.cos(f.heading), len: +f.length || +f.len || 60, name: f.name || 'Spine' }));
+  W.banks = spl.filter(f => f.type === 'bank').map(f => ({ x: +f.x, z: +f.z, name: f.name || '', berm: /berm/i.test(f.name || '') || f.berm, tunnel: !!f.tunnel }));
+  W.wallBanks = W.banks.filter(b => !b.berm);
+  if (!W.tunnels.length) for (const f of spl) if (f.type === 'bank' && f.tunnel && isFinite(f.heading)) { // snow-shed tunnels: a covered stretch of trail
+    const L = +f.length || +f.len || 95, hx = Math.sin(f.heading), hz = Math.cos(f.heading);
+    W.tunnels.push({ ax: f.x - hx * L / 2, az: f.z - hz * L / 2, ux: hx, uz: hz, len: L, r: (+f.width || 18) / 2 + 1, h: +f.H || 8, mx: f.x, mz: f.z });
+  }
   for (const m of W.megas) if (!W.lips.some(l => Math.abs(l.x - m.x) < 3 && Math.abs(l.z - m.z) < 3)) W.lips.push({ x: m.x, z: m.z, hx: m.hx, hz: m.hz, hw: m.width * 0.5 + 3, mega: true });
   // height of the base ring (for "near the bottom" checks)
   let sum = 0; for (let i = 0; i < 16; i++) { const a = i / 16 * TAU; sum += W.height(W.center.x + Math.sin(a) * W.baseR, W.center.z + Math.cos(a) * W.baseR); }
@@ -156,6 +259,9 @@ function setupChars() {
   if (CHARS.some(c => c && typeof c.player === 'boolean')) {
     PLAYER_IDX = []; RIVAL_IDX = [];
     CHARS.forEach((c, i) => (c && c.player ? PLAYER_IDX : RIVAL_IDX).push(i));
+  } else if (isFinite(+ART.playerCount) && +ART.playerCount > 0 && +ART.playerCount < CHARS.length) {
+    const nP = +ART.playerCount | 0; PLAYER_IDX = []; RIVAL_IDX = [];
+    CHARS.forEach((c, i) => (i < nP ? PLAYER_IDX : RIVAL_IDX).push(i));
   } else if (CHARS.some(isRival)) {
     PLAYER_IDX = []; RIVAL_IDX = [];
     CHARS.forEach((c, i) => (isRival(c) ? RIVAL_IDX : PLAYER_IDX).push(i));
@@ -392,6 +498,10 @@ const Sound = (() => {
     for (const m of notes) { tone('sawtooth', mtof(m), t, 0.004, len, vol, fl, -9); tone('square', mtof(m), t, 0.004, len, vol * 0.7, fl, 8); }
   }
   const sfx = {
+    clank(box) { if (!ok()) return; const t = ctx.currentTime; if (box) { noise(t, 0.001, 0.12, 0.35, 'bandpass', 900, 2, sfxBus); tone('triangle', 140, t, 0.001, 0.12, 0.3, sfxBus); } else { [1250, 1870, 2630].forEach((f, i) => tone('triangle', f, t, 0.001, 0.25 - i * 0.05, 0.08, sfxBus)); noise(t, 0.001, 0.05, 0.3, 'highpass', 3000, 0.7, sfxBus); } },
+    whoosh(up) { if (!ok()) return; whoosh(ctx.currentTime, up !== false, 0.14); },
+    tick() { if (!ok()) return; const t = ctx.currentTime; tone('square', 1900, t, 0.001, 0.025, 0.06, sfxBus); noise(t, 0.001, 0.02, 0.12, 'highpass', 4000, 0.7, sfxBus); },
+    spray() { if (!ok()) return; const t = ctx.currentTime; noise(t, 0.01, 0.22, 0.18, 'highpass', 2500, 0.8, sfxBus); noise(t + 0.08, 0.01, 0.16, 0.12, 'highpass', 3200, 0.8, sfxBus); },
     click() { if (!ok()) return; const t = ctx.currentTime; tone('sine', 880, t, 0.001, 0.07, 0.35, sfxBus); tone('triangle', 1760, t, 0.001, 0.03, 0.15, sfxBus); },
     back() { if (!ok()) return; const t = ctx.currentTime; tone('sine', 620, t, 0.001, 0.07, 0.3, sfxBus); tone('sine', 440, t + 0.06, 0.001, 0.08, 0.3, sfxBus); },
     pop(power) { if (!ok()) return; const t = ctx.currentTime; const o = tone('sine', 240, t, 0.002, 0.14, 0.4, sfxBus); o.frequency.exponentialRampToValueAtTime(520 + power * 400, t + 0.1); noise(t, 0.001, 0.08, 0.25, 'bandpass', 2400, 1, sfxBus); if (power > 0.8) whoosh(t + 0.03, true, 0.22); },
@@ -642,6 +752,8 @@ const P = {
   // v7 switch: sw = riding backwards (fakie/switch); swOff = the model's extra yaw (PI when switch, eases on a sled);
   // swTake = stance at take-off; swT = time riding switch
   sw: false, swOff: 0, swTake: false, swT: 0,
+  // v8 course features: wall ride state, grind style/chain bookkeeping, take-off info for hip/spine transfers
+  wall: null, wallCD: 0, gStyle: 0, gYaw: 0, gSwapT: 0, grindLen: 0, grindSegs: 1, grindBend: 0, grindKind: 'rail', grindRainbow: false, grindUp: false, takeDir: null, takeLip: null, takeLipSlope: 0, twT: 0,
 };
 function clearSwitch() { P.sw = false; P.swOff = 0; P.swT = 0; P.swTake = false; }
 const _f = new V3(), _t = new V3(), _l = new V3(), _n2 = new V3(), _fall = new V3(), _q = new THREE.Quaternion(), _m4 = new THREE.Matrix4();
@@ -660,7 +772,7 @@ function placePlayer(x, z, heading, speed) {
   W.normal(x, z, P.n); P.up.copy(P.n);
   _f.set(Math.sin(P.heading), 0, Math.cos(P.heading)); _f.addScaledVector(P.n, -_f.dot(P.n)).normalize();
   P.vel.copy(_f).multiplyScalar(speed || 0);
-  P.grounded = true; P.state = 'ride'; P.grind = null; P.airT = 0; P.spin = P.flip = P.spinRate = P.flipRate = 0; P.grab = 0; P.wipeT = 0; P.boostT = 0;
+  P.grounded = true; P.state = 'ride'; P.grind = null; P.wall = null; P.twT = 0; P.takeDir = null; P.airT = 0; P.spin = P.flip = P.spinRate = P.flipRate = 0; P.grab = 0; P.wipeT = 0; P.boostT = 0;
   P.invuln = 1; P.yawVis = 0; clearSwitch(); P.combo.pts = 0; P.combo.mult = 0; P.combo.n = 0; P.combo.t = 0; P.carve = 0; P.popCD = 0.3; P.steerF = 0; P.poleT = 0; P.poleSide = 0;
   cam.reset = true;
 }
@@ -671,6 +783,8 @@ function refreshCandidates() {
   const p = P.pos, sp = P.vel.length();
   railCand.length = 0;
   for (const r of W.rails) { const dx = r.mid.x - p.x, dz = r.mid.z - p.z; if (dx * dx + dz * dz < (r.len * 0.5 + 25 + sp * 0.2) ** 2) railCand.push(r); }
+  wallCand.length = 0;
+  for (const w of W.walls) { const dx = w.mx - p.x, dz = w.mz - p.z; if (dx * dx + dz * dz < (w.len * 0.5 + 12 + sp * 0.2) ** 2) wallCand.push(w); }
   const near = W.near(p.x, p.z, 6 + sp * 0.05);
   colCand.length = 0; for (let i = 0; i < near.length; i++) colCand.push(near[i]);
 }
@@ -766,6 +880,9 @@ function takeoff() { // just left the ground: classify the lip and shape the lau
   P.takeoffY = P.pos.y; P.maxY = P.pos.y;
   const wall = P.vel.y > hs * 0.9;
   const lip = wall ? null : nearLip(x, z);
+  P.takeDir = hs > 2 ? { x: P.vel.x / hs, z: P.vel.z / hs } : null; P.takeLip = lip && lip !== _anyLip ? lip : null; P.runFall = null;
+  P.takeSpine = null; for (const sp of W.spines) { const dx = x - sp.x, dz = z - sp.z, u = dx * sp.hx + dz * sp.hz; if (Math.abs(u) < sp.len * 0.5 + 25) { const v = dx * sp.hz - dz * sp.hx; if (Math.abs(v) < 14) { P.takeSpine = sp; P.takeSide = Math.sign(v) || 1; break; } } }
+  if (P.takeLip && P.takeDir) { W.normal(x - P.takeDir.x * 32, z - P.takeDir.z * 32, _n2); const l = Math.hypot(_n2.x, _n2.z); if (l > 0.12) P.runFall = { x: _n2.x / l, z: _n2.z / l }; } // the run-in's fall line
   if (lip && hs > 2) {
     // leave along the real ramp face (the smoothed terrain normal lags a short kicker face)
     const ux = P.vel.x / hs, uz = P.vel.z / hs, h0 = W.height(x, z);
@@ -807,8 +924,11 @@ function stepPlayer(dt) {
   if (P.poleT > 0) P.poleT -= dt; if (P.poleCD > 0) P.poleCD -= dt;
   if (ctl.boostHeld && P.boostT > 0 && P.boostT < 0.15 && P.boost > 0.02 && P.state === 'ride') { P.boostT = 0.15; P.boost -= dt * 0.4; }
   if (P.state === 'wipe') return stepWipe(dt);
+  if (P.wallCD > 0) P.wallCD -= dt;
   if (P.grind) return stepGrind(dt);
+  if (P.wall) return stepWall(dt);
   if (P.grounded) stepGround(dt); else stepAir(dt);
+  if (P.state === 'ride' && wallCand.length && tryWall()) return;
   collide();
 }
 // should a grounded rider leave the snow here? (drop = how far the terrain fell below the straight-line move)
@@ -882,7 +1002,10 @@ function stepGround(dt) {
   // gravity along the slope; tucking makes you heavier going down (Tiny Wings dive)
   _t.set(0, -G_ACC, 0); _t.addScaledVector(n, G_ACC * n.y);
   const downAcc = _t.dot(_f);
-  P.vel.addScaledVector(_t, dt * (ctl.hold && downAcc > 0 ? 1.35 : 1));
+  P.vel.addScaledVector(_t, dt * (ctl.hold && downAcc > 0 ? 1.35 : 1) * (P.onWall ? 0.5 : 1)); // v8: a wall ride holds you up the bank
+  if (P.onWall && Math.abs(ctl.steer) < 0.5) { // ...and lines you up along it (steer hard to peel off)
+    const fl = Math.hypot(n.x, n.z); if (fl > 0.05) { let cx = -n.z / fl, cz = n.x / fl; if (cx * P.vel.x + cz * P.vel.z < 0) { cx = -cx; cz = -cz; } P.heading = dampAngle(P.heading, Math.atan2(cx, cz), 2.2, dt); }
+  }
   // edge grip: scrub lateral slide, keep most of the energy
   const sp0 = P.vel.length();
   let vf = P.vel.dot(_f);
@@ -959,6 +1082,7 @@ function stepAir(dt) {
   if (P.grabbing) P.grabT += dt;
   // tiny air control: lean the flight path with steer when not spinning (only a little)
   if (!ax && Math.abs(ctl.steer) > 0.1) { const hs = Math.hypot(P.vel.x, P.vel.z); if (hs > 1) { const yaw = Math.atan2(P.vel.x, P.vel.z) - ctl.steer * 0.3 * dt; P.vel.x = Math.sin(yaw) * hs; P.vel.z = Math.cos(yaw) * hs; P.heading -= ctl.steer * 0.3 * dt; } }
+  if (railCand.length) airRailMagnet(dt);
   P.pos.addScaledVector(P.vel, dt);
   if (P.pos.y > P.maxY) P.maxY = P.pos.y;
   const h = W.height(P.pos.x, P.pos.z);
@@ -1004,7 +1128,7 @@ function land(h) {
   FX.puffBurst(P.pos, SPRAY[W.surface(P.pos.x, P.pos.z)], q === 2 ? 14 : 8);
   if (q === 2) FX.shake(0.35);
   P.jumps++;
-  scoreJump(halves, flips, Math.sign(P.flip || remF) || 1, q, P.swTake, impact, fakie);
+  scoreJump(halves, flips, Math.sign(P.flip || remF) || 1, q, P.swTake, impact, fakie, classifyTransfer());
   Events.onLand(q);
 }
 function trickName(halves, flips, flipDir) {
@@ -1017,7 +1141,7 @@ function trickName(halves, flips, flipDir) {
   } else if (halves > 0) s = kind === 'sled' ? deg + ' Spinner' : String(deg);
   return s;
 }
-function scoreJump(halves, flips, flipDir, q, sw, impact, fakie) {
+function scoreJump(halves, flips, flipDir, q, sw, impact, fakie, transfer) {
   let pts = 0;
   pts += SPIN_PTS[Math.min(halves, SPIN_PTS.length - 1)] * RP.k.spinPts;
   pts += flips * 650 + Math.max(0, flips - 1) * 450;
@@ -1026,6 +1150,7 @@ function scoreJump(halves, flips, flipDir, q, sw, impact, fakie) {
   if (P.airT > 0.9) pts += (P.airT - 0.7) * 200;
   let name = trickName(halves, flips, flipDir);
   if (grabbed) { const gn = [...new Set(P.grabNames)].slice(0, 2).join(' '); name = (name ? name + ' ' : '') + (P.grabT > 1.1 && RP.kind !== 'sled' ? 'Tweaked ' : '') + gn; }
+  if (transfer) { name = transfer + (name ? ' ' + name : ''); pts += 300; }
   if (!name && P.airT > 1.3) name = P.airT > 2.2 ? 'Huge Air' : 'Big Air';
   if (sw && name) { name = 'Switch ' + name; pts *= 1.2; } // taken off switch: harder, +20 %
   if (fakie && name) { name += RP.kind === 'board' ? ' to Fakie' : RP.kind === 'ski' ? ' to Switch' : ' Backwards'; pts += 120; }
@@ -1057,7 +1182,7 @@ function bankCombo() {
 const WIPE_WORDS = ['BONK!', 'SPLAT!', 'YARD SALE!', 'OOF!', 'FACE PLANT!', 'EAT SNOW!', 'BAILED!'];
 function wipeout() {
   if (P.state === 'wipe') return;
-  P.state = 'wipe'; P.wipeT = 1.15; P.grind = null; P.grounded = true; P.grab = 0;
+  P.state = 'wipe'; P.wipeT = 1.15; P.grind = null; P.wall = null; P.grounded = true; P.grab = 0;
   if (P.combo.pts > 0) UI.trick('COMBO LOST', '', 2, 0);
   P.combo.pts = 0; P.combo.mult = 0; P.combo.t = 0; P.combo.n = 0;
   UI.trick(WIPE_WORDS[Math.floor(rnd() * WIPE_WORDS.length)], '', 2, 0, true);
@@ -1082,48 +1207,187 @@ function stepWipe(dt) {
   }
 }
 function tryGrind() {
-  if (P.state !== 'ride' || P.grind) return false;
+  if (P.state !== 'ride' || P.grind || P.wall) return false;
   const p = P.pos, v = P.vel; const sp = v.length(); if (sp < 4) return false;
   for (const r of railCand) {
-    _t.copy(p).sub(r.a); let t = _t.dot(r.dir); if (t < 0.4 || t > r.len - 0.6) continue;
+    _t.copy(p).sub(r.a); let t = _t.dot(r.dir);
+    if (t < (r.prev ? -0.05 : 0.3) || t > r.len - (r.next ? -0.05 : 0.5)) continue;
+    t = clamp(t, 0, r.len);
     const cx = r.a.x + r.dir.x * t, cy = r.a.y + r.dir.y * t, cz = r.a.z + r.dir.z * t;
     const dxz = Math.hypot(p.x - cx, p.z - cz), dy = p.y - cy;
-    if (dxz > 1.0 || dy < -0.7 || dy > 1.3) continue;
+    const wide = r.kind === 'box' ? Math.max(0.9, r.width * 0.5 + 0.45) : 1.0;
+    // v8: a little more forgiving from the air (SSX-style magnet), strict when rolling into it on the ground
+    if (dxz > (P.grounded ? wide : wide + 0.6) || dy < -0.7 || dy > (P.grounded ? 1.3 : 1.9)) continue;
     const along = v.dot(r.dir); if (Math.abs(along) < 0.5 * sp) continue;
     if (!P.grounded && v.y > 2.5) continue;
-    P.grind = r; P.gt = t; P.gdir = Math.sign(along); P.gs = Math.max(8, Math.abs(along) * 0.95 + 1); P.grindT = 0;
+    P.grind = r; P.gt = t; P.gdir = Math.sign(along); P.gs = Math.max(8, Math.abs(along) * 0.95 + 1); P.grindT = 0; P.grindLen = 0; P.grindSegs = 1; P.grindBend = 0; P.grindUp = r.dir.y * P.gdir > 0.025; P.grindRainbow = r.kind === 'rainbow';
+    P.grindKind = r.kind; P.grindName = r.name;
     if (!P.grounded) { const per = RP.k.period; P.spin = Math.round(P.spin / per) * per; if (Math.round(Math.abs(P.spin) / PI) % 2 === 1) P.sw = !P.sw; P.swOff = P.sw ? PI : 0; }
+    // the style you come in with: drag/tilt hard to one side for a boardslide, straight for a 50-50
+    P.gStyle = RP.kind === 'sled' ? 0 : Math.abs(ctl.ax) > 0.35 ? Math.sign(ctl.ax) : (r.kind === 'box' && RP.kind !== 'ski' ? 0 : (RP.kind === 'ski' ? 1 : 0));
+    P.gYaw = P.gStyle * PI / 2 * (RP.kind === 'ski' ? 1 : 1);
     P.grounded = false; P.flip = 0; P.yawVis = 0; P.spin = 0;
-    Sound.sfx.land(1);
+    Sound.sfx.land(1); Sound.sfx.clank && Sound.sfx.clank(r.kind === 'box');
     return true;
   }
   return false;
 }
+function airRailMagnet(dt) { // SSX-style: a rail or box you're dropping onto pulls you onto its line (sideways only, a little)
+  const p = P.pos, hs = Math.hypot(P.vel.x, P.vel.z); if (hs < 5 || P.vel.y > 3) return;
+  let best = null, bl = 0, bd = 9;
+  for (const r of railCand) {
+    const dh = Math.hypot(r.dir.x, r.dir.z); if (dh < 0.3) continue;
+    const ux = r.dir.x / dh, uz = r.dir.z / dh; if (Math.abs((P.vel.x * ux + P.vel.z * uz) / hs) < 0.8) continue;
+    const t = (p.x - r.a.x) * r.dir.x + (p.y - r.a.y) * r.dir.y + (p.z - r.a.z) * r.dir.z; if (t < 0 || t > r.len) continue;
+    const cy = r.a.y + r.dir.y * t, dy = p.y - cy; if (dy < -0.3 || dy > 4.5) continue;
+    const lat = (p.x - r.a.x) * uz - (p.z - r.a.z) * ux; if (Math.abs(lat) > 2.6 || Math.abs(lat) > bd) continue;
+    best = r; bl = lat; bd = Math.abs(lat);
+  }
+  if (!best) return;
+  const dh = Math.hypot(best.dir.x, best.dir.z), ux = best.dir.x / dh, uz = best.dir.z / dh;
+  const vlat = P.vel.x * uz - P.vel.z * ux, want = -bl * 3.2, dv = (want - vlat) * (1 - Math.exp(-6 * dt));
+  P.vel.x += uz * dv; P.vel.z -= ux * dv;
+}
+function grindName() {
+  const k = RP.kind, box = P.grindKind === 'box', st = P.gStyle;
+  let nm;
+  if (k === 'sled') nm = box ? 'Box Ride' : 'Rail Ride';
+  else if (k === 'ski') nm = st ? (box ? 'Box Slide' : 'Rail Slide') : (box ? 'Box Ride' : 'Straight Slide');
+  else nm = st === 0 ? (box ? 'Box 50-50' : '50-50 Grind') : (st > 0) !== P.sw ? (box ? 'Box Boardslide' : 'Boardslide') : (box ? 'Box Lipslide' : 'Lipslide');
+  if (P.grindRainbow) nm = 'Rainbow ' + nm;
+  else if (P.grindBend > 0.25 || P.grindKind === 'kink') nm = (P.grindSegs > 2 ? 'Multi-Kink ' : 'Kinked ') + nm;
+  if (P.grindLen > 28) nm = 'Long ' + nm;
+  if (P.sw) nm = 'Switch ' + nm;
+  return nm;
+}
 function stepGrind(dt) {
-  const r = P.grind;
+  let r = P.grind;
   P.grindT += dt;
+  // drag (or tilt flick) mid-grind swaps style: straight 50-50 <-> boardslide
+  if (RP.kind !== 'sled') { const want = Math.abs(ctl.ax) > 0.55 ? Math.sign(ctl.ax) : null; if (want != null && want !== P.gStyle && P.grindT > 0.15 && !(P.gSwapT > 0)) { P.gStyle = P.gStyle === 0 ? want : 0; P.gSwapT = 0.35; Sound.sfx.click(); } }
+  if (P.gSwapT > 0) P.gSwapT -= dt;
+  P.gYaw = damp(P.gYaw || 0, P.gStyle * PI / 2, 16, dt);
   P.gs += (-G_ACC * r.dir.y * P.gdir * 0.9 - 0.6 + (P.boostT > 0 ? 14 : 0)) * dt;
   P.gs = clamp(P.gs, 7, 60);
-  P.gt += P.gs * P.gdir * dt;
-  P.pos.copy(r.a).addScaledVector(r.dir, P.gt); P.pos.y += 0.06;
+  const step = P.gs * P.gdir * dt; P.gt += step; P.grindLen += Math.abs(step);
+  // carry on round kinks and curves: hop onto the linked piece
+  for (let guard = 0; guard < 4 && (P.gt > r.len || P.gt < 0); guard++) {
+    const fwd = P.gt > r.len, nx = fwd ? r.next : r.prev; if (!nx) break;
+    const over = fwd ? P.gt - r.len : -P.gt, flip = fwd ? r.nextFlip : r.prevFlip;
+    const oldDy = r.dir.y * P.gdir;
+    if (flip) P.gdir = -P.gdir;
+    P.gt = P.gdir > 0 ? over : nx.len - over;
+    const newDy = nx.dir.y * P.gdir; P.grindBend += Math.acos(clamp(r.dir.dot(nx.dir) * (flip ? -1 : 1), -1, 1));
+    if (newDy > 0.025) P.grindUp = true;
+    if (newDy < -0.025 && P.grindUp && P.grindSegs >= 2) P.grindRainbow = true; // up and over: a rainbow
+    r = P.grind = nx; P.grindSegs++;
+  }
+  P.pos.copy(r.a).addScaledVector(r.dir, clamp(P.gt, 0, r.len)); P.pos.y += r.kind === 'box' ? 0.04 : 0.06;
   P.vel.copy(r.dir).multiplyScalar(P.gs * P.gdir);
   P.heading = Math.atan2(P.vel.x, P.vel.z);
-  if (G.frame % 3 === 0) FX.puff(P.pos, 'spark');
+  if (G.frame % 3 === 0) FX.puff(P.pos, r.kind === 'box' ? 'snow' : 'spark');
   const off = P.gt < 0 || P.gt > r.len, jump = ctl.release;
   if (off || jump) {
     P.grind = null;
-    const pts = Math.round((140 + P.grindT * 300) / 10) * 10;
-    let nm = RP.kind === 'sled' ? 'Rail Ride' : RP.kind === 'ski' ? (P.grindT > 1.2 ? 'Long Rail Slide' : 'Rail Slide') : (P.grindT > 1.2 ? 'Boardslide' : '50-50 Grind');
-    if (P.sw) nm = 'Switch ' + nm;
-    addCombo(nm, pts); UI.trick(nm, '+' + pts, 1, 1); P.boost = clamp(P.boost + 0.05 + P.grindT * 0.04, 0, 1);
+    const pts = Math.round((140 + P.grindT * 300 + P.grindLen * 6 + (P.grindSegs - 1) * 120 + (P.grindRainbow ? 250 : 0)) / 10) * 10;
+    const nm = grindName();
+    addCombo(nm, pts); UI.trick(nm, '+' + pts, 1, 1 + (P.grindSegs > 1 ? 1 : 0)); P.boost = clamp(P.boost + 0.05 + P.grindT * 0.04, 0, 1);
     Events.onTrick(pts, nm, 0);
     P.leaveWhy = 'grind'; launch(); P.vel.y += jump ? 5.5 : 1.2;
-    if (jump) { forwardOf(_f); P.vel.x += -Math.cos(P.heading) * ctl.steer * 3; P.vel.z += Math.sin(P.heading) * ctl.steer * 3; Sound.sfx.pop(0.5); }
+    // style yaw carries into the air and eases out (nearest 180 kept: a boardslide pops back to the way you came on)
+    P.yawVis = 0; P.spin = wrapPi(P.gYaw || 0); P.gYaw = 0;
+    if (jump) { P.vel.x += -Math.cos(P.heading) * ctl.steer * 3; P.vel.z += Math.sin(P.heading) * ctl.steer * 3; Sound.sfx.pop(0.5); }
     P.pos.y += 0.1;
   }
 }
+// ---- v8 wall rides (MAP.wallRides data). Hit a wall at speed, roughly along it, and you ride the face.
+const _wl = { d: 0, t: 0, side: 1 };
+function wallNear(w, x, z) { // signed distance from the face (on its riding side), distance along
+  const dx = x - w.ax, dz = z - w.az, t = dx * w.ux + dz * w.uz; let d = dx * w.nx + dz * w.nz, side = 1;
+  if (d < 0 && w.two) { d = -d; side = -1; }
+  _wl.d = d; _wl.t = t; _wl.side = side; return _wl;
+}
+let wallCand = [];
+function tryWall() {
+  if (P.state !== 'ride' || P.grind || P.wall || !W.walls.length || P.wallCD > 0) return false;
+  const hs = Math.hypot(P.vel.x, P.vel.z); if (hs < 9) return false;
+  for (const w of wallCand) {
+    const q = wallNear(w, P.pos.x, P.pos.z); if (q.d < -0.2 || q.d > 1.4 || q.t < 0.5 || q.t > w.len - 1) continue;
+    const base = wallBase(w, q.t); if (P.pos.y < base - 0.6 || P.pos.y > base + w.h - 0.8) continue;
+    const nx = w.nx * q.side, nz = w.nz * q.side;
+    const along = P.vel.x * w.ux + P.vel.z * w.uz, into = -(P.vel.x * nx + P.vel.z * nz);
+    if (Math.abs(along) < hs * 0.5 || into < -1) continue;
+    P.wall = { w, side: q.side, nx, nz, dir: Math.sign(along), t: q.t, y: Math.max(0, P.pos.y - base), vy: Math.max(P.vel.y, 0) + Math.max(0, into) * 0.55 + (P.grounded ? 2.5 : 0.5), v: Math.abs(along), T: 0 };
+    P.grounded = false; P.spin = Math.round(P.spin / PI) * PI; P.flip = 0; P.yawVis = 0; P.spinRate = P.flipRate = 0;
+    P.airT = 0; Sound.sfx.land(1); FX.puffBurst(P.pos, 'snow', 6);
+    return true;
+  }
+  return false;
+}
+function stepWall(dt) {
+  const s = P.wall, w = s.w; s.T += dt;
+  s.vy -= G_AIR * 0.55 * dt;                       // the wall holds you up a bit (SSX wall rides)
+  s.v = Math.max(6, s.v - (0.4 + 0.004 * s.v * s.v) * dt + (P.boostT > 0 ? 14 * dt : 0));
+  s.t += s.v * s.dir * dt; s.y += s.vy * dt;
+  const base = wallBase(w, clamp(s.t, 0, w.len));
+  P.pos.set(w.ax + w.ux * s.t + s.nx * 0.45, base + Math.max(0, s.y), w.az + w.uz * s.t + s.nz * 0.45);
+  P.vel.set(w.ux * s.v * s.dir, s.vy, w.uz * s.v * s.dir);
+  P.heading = Math.atan2(P.vel.x, P.vel.z);
+  if (G.frame % 4 === 0) FX.puff(_lt.set(P.pos.x - s.nx * 0.3, P.pos.y + 0.2, P.pos.z - s.nz * 0.3), 'snow');
+  const jump = ctl.release && s.T > 0.08, offEnd = s.t < 0 || s.t > w.len, over = s.y > w.h - 0.3, down = s.y <= 0 && s.vy < 0;
+  if (jump || offEnd || over || down) {
+    P.wall = null; P.wallCD = 0.5;
+    if (s.T > 0.25) {
+      const pts = Math.round((180 + s.T * 380 + (jump ? 120 : 0)) / 10) * 10, nm = (P.sw ? 'Switch ' : '') + 'Wall Ride';
+      addCombo(nm, pts); UI.trick(nm, '+' + pts, 1, 2); P.boost = clamp(P.boost + 0.06 + s.T * 0.04, 0, 1); Events.onTrick(pts, nm, 0);
+    }
+    if (down) { P.pos.y = W.height(P.pos.x, P.pos.z); P.vel.x += s.nx * 2; P.vel.z += s.nz * 2; P.grounded = true; P.airT = 0; return; }
+    P.leaveWhy = 'wall'; launch();
+    if (jump) { P.vel.x += s.nx * 6; P.vel.z += s.nz * 6; P.vel.y = Math.max(P.vel.y, 0) + 5.5; Sound.sfx.pop(0.6); }
+    else { P.vel.x += s.nx * 1.5; P.vel.z += s.nz * 1.5; }
+    P.takeFall = null;
+  }
+}
+// ---- v8 hip / spine transfers + terrain wall rides (steep natural walls, pipe walls, gully sides)
+function classifyTransfer() { // called on landing after real air
+  if (P.airT < (P.takeSpine ? 0.3 : 0.55) || !P.takeDir) return '';
+  const lip = P.takeLip;
+  if (P.takeSpine) { const sp = P.takeSpine, v = (P.pos.x - sp.x) * sp.hz - (P.pos.z - sp.z) * sp.hx; if (Math.sign(v) !== P.takeSide && Math.abs(v) > 1.2 && Math.abs(v) < 16) return 'Spine Transfer'; }
+  if (lip && lip.type === 'spine') return 'Spine Transfer';
+  if (lip && lip.type === 'hip') return 'Hip Transfer';
+  // geometric hip: off a real lip, the landing falls away ~90 deg from the run-in's fall line (not just a traverse hop)
+  if (!lip || !P.runFall) return '';
+  const n = P.n, fl = Math.hypot(n.x, n.z); if (fl < 0.25) return '';
+  const c = (n.x * P.runFall.x + n.z * P.runFall.z) / fl;
+  return c < 0.42 && c > -0.42 ? 'Hip Transfer' : '';
+}
+function terrainWall(dt) { // grounded on a steep bank / wall / pipe wall, moving along it: that's a wall ride too
+  if (!P.grounded || P.grind || P.state !== 'ride') { if (P.twT > 0.6) awardTerrainWall(); P.twT = 0; P.onWall = false; return; }
+  const n = P.n, hs = Math.hypot(P.vel.x, P.vel.z), fl = Math.hypot(n.x, n.z);
+  let ok = false; P.onWall = false;
+  if (n.y < 0.8 && hs > 9 && fl > 0.01) {
+    const fx = n.x / fl, fz = n.z / fl, across = Math.abs((P.vel.x * fx + P.vel.z * fz) / hs);
+    if (across < 0.65) {
+      // a wall is a local steep band: flatter above it (the lip) or below it (the floor). A long steep face is just a slope.
+      let near = false; for (const b of W.wallBanks) { const dx = b.x - P.pos.x, dz = b.z - P.pos.z; if (dx * dx + dz * dz < 4900) { near = true; break; } } // a built wall-ride bank
+      if (near) ok = P.onWall = true; // built bank: the wall-ride assist holds you on it
+      else { const tan = fl / n.y, h = P.pos.y, up = W.height(P.pos.x - fx * 7, P.pos.z - fz * 7) - h, dn = h - W.height(P.pos.x + fx * 7, P.pos.z + fz * 7); ok = up < tan * 7 * 0.55 || dn < tan * 7 * 0.45; }
+    }
+  }
+  if (!ok) P.onWall = false;
+  if (ok) P.twT = (P.twT || 0) + dt;
+  else { if (P.twT > 0.6) awardTerrainWall(); P.twT = 0; }
+}
+function awardTerrainWall() {
+  if (G.sim - (P.twLast || -9) < 1.2) return;
+  let bank = null, bd = 160 * 160; for (const b of W.banks) { const d = (b.x - P.pos.x) ** 2 + (b.z - P.pos.z) ** 2; if (d < bd) { bd = d; bank = b; } }
+  if (bank && bank.berm && P.twT < 1.4) return; // carving a berm is just good riding
+  P.twLast = G.sim;
+  const pts = Math.round((120 + P.twT * 300) / 10) * 10, nm = (P.sw ? 'Switch ' : '') + 'Wall Ride';
+  addCombo(nm, pts); UI.trick(nm, '+' + pts, 1, 1); P.boost = clamp(P.boost + 0.04, 0, 1); Events.onTrick(pts, nm, 0);
+}
 function collide() {
-  if (P.grind) return;
+  if (P.grind || P.wall) return;
   const p = P.pos, v = P.vel;
   for (let i = 0; i < colCand.length; i++) {
     const c = colCand[i];
@@ -1275,7 +1539,8 @@ let playerRider = null;
 function updatePlayerVisual(dt) {
   if (!playerRider) return;
   const upT = P.grounded || P.grind ? P.n : _ey;
-  if (P.grind) P.up.lerp(_ey, 1 - Math.exp(-10 * dt)); else P.up.lerp(upT, 1 - Math.exp(-(P.grounded ? 14 : 3) * dt));
+  if (P.wall) { _wu.set(P.wall.nx * 0.85, 0.75, P.wall.nz * 0.85).normalize(); P.up.lerp(_wu, 1 - Math.exp(-12 * dt)); }
+  else if (P.grind) P.up.lerp(_ey, 1 - Math.exp(-10 * dt)); else P.up.lerp(upT, 1 - Math.exp(-(P.grounded ? 14 : 3) * dt));
   P.yawVis = damp(P.yawVis, 0, P.grounded || P.grind ? 9 : 0, dt);
   const sp = P.vel.length();
   // v7 switch: board/skis stay switch. A sled can't really ride backwards: after a moment it slowly swings round.
@@ -1287,10 +1552,10 @@ function updatePlayerVisual(dt) {
   const lean = P.grounded && P.state === 'ride' ? clamp(P.steerF, -1, 1) * clamp(sp / 18, 0.2, 1) * face : 0;
   const roll = -lean * 0.42 + (P.grind ? Math.sin(G.sim * 9) * 0.05 : 0);
   const wipeSpin = P.state === 'wipe' ? (1.15 - P.wipeT) * 9 : 0;
-  orientRider(playerRider.root, P.pos, P.up, P.heading, P.spin + P.yawVis + P.swOff + wipeSpin, P.state === 'wipe' ? 0 : P.flip, roll);
+  orientRider(playerRider.root, P.pos, P.up, P.heading, P.spin + P.yawVis + P.swOff + wipeSpin + (P.grind ? P.gYaw || 0 : 0), P.state === 'wipe' ? 0 : P.flip, roll);
   pose.crouch = clamp((ctl.hold ? 0.55 + Math.min(ctl.holdTime, 0.6) * 0.5 : 0.15) + P.compress * 0.5, 0, 1);
   pose.lean = lean; pose.grab = P.grab; pose.grabStyle = P.grabStyle;
-  pose.flail = !P.grounded && !P.grind && P.airT > 0.5 && P.grab < 0.2 && Math.abs(P.spinRate) < 1 && Math.abs(P.flipRate) < 1 ? clamp((P.airT - 0.5) * 1.5, 0, 0.7) : 0;
+  pose.flail = !P.grounded && !P.grind && !P.wall && P.airT > 0.5 && P.grab < 0.2 && Math.abs(P.spinRate) < 1 && Math.abs(P.flipRate) < 1 ? clamp((P.airT - 0.5) * 1.5, 0, 0.7) : 0;
   pose.tuck = P.grounded && ctl.hold ? 1 : 0; pose.pedal = 0;
   // skis: pole plant pulse on the inside of a hard turn (steer > 0 = turning right)
   const pk = RP.kind === 'ski' && P.poleT > 0 && P.grounded ? Math.sin(PI * clamp(1 - P.poleT / 0.4, 0, 1)) : 0;
@@ -1300,7 +1565,7 @@ function updatePlayerVisual(dt) {
   try { playerRider.setPose(pose); } catch (e) { }
   // v5 art: ribbon trails off the board tips for tricks and boost
   if (typeof ART.trail === 'function') {
-    const air = !P.grounded && !P.grind && P.state === 'ride';
+    const air = !P.grounded && !P.grind && !P.wall && P.state === 'ride';
     const tricking = air && (Math.abs(P.spinRate) > 2.5 || Math.abs(P.flipRate) > 2.5 || P.grabbing || P.above > 8);
     const on = tricking || (P.boostT > 0 && P.state === 'ride');
     const col = P.boostT > 0 && !tricking ? '#5FD3FF' : P.above > 8 ? '#FF5A8A' : '#FFD12A';
@@ -1313,7 +1578,7 @@ function updatePlayerVisual(dt) {
   }
   if (typeof ART.setShadowFocus === 'function') { try { ART.setShadowFocus(P.pos); } catch (e) { } }
 }
-const _tipA = new V3(), _tipB = new V3();
+const _tipA = new V3(), _tipB = new V3(), _wu = new V3();
 
 // ---------------------------------------------------------------- RIVAL AI (trail followers, Downhill Domination combat)
 const rivalPool = new Map();
@@ -1412,13 +1677,15 @@ function updateCamera(dt) {
     const travelYaw = hs > 3 ? Math.atan2(P.vel.x, P.vel.z) : P.heading;
     const snap = cam.reset;
     if (cam.reset) { cam.yaw = travelYaw; cam.big = 0; }
-    cam.yaw = dampAngle(cam.yaw, travelYaw, P.grounded || P.grind ? 3.4 : 1.2, dt);
+    cam.yaw = dampAngle(cam.yaw, travelYaw, P.grounded || P.grind || P.wall ? 3.4 : 1.2, dt);
     const gy = W.height(P.pos.x, P.pos.z);
-    const air = P.grounded ? 0 : clamp(P.pos.y - gy, 0, 60);
-    const bigK = P.grounded || P.grind ? 0 : clamp((air - 4) / 12, 0, 1); // big air: pull back and up
+    const air = P.grounded || P.wall ? 0 : clamp(P.pos.y - gy, 0, 60);
+    const tun = tunnelAt(P.pos.x, P.pos.z); cam.tun = damp(cam.tun || 0, tun ? 1 : 0, 5, dt);
+    const bigK = P.grounded || P.grind || P.wall || tun ? 0 : clamp((air - 4) / 12, 0, 1); // big air: pull back and up
     cam.big = damp(cam.big || 0, bigK, bigK > (cam.big || 0) ? 2.5 : 1.6, dt);
-    const dist = 6.0 + sp * 0.035 + Math.min(air, 10) * 0.1 + cam.big * 1.5;
-    const hgt = 3.0 + sp * 0.016 + Math.min(air, 10) * 0.25 + cam.big * 2.5;
+    let dist = 6.0 + sp * 0.035 + Math.min(air, 10) * 0.1 + cam.big * 1.5;
+    let hgt = 3.0 + sp * 0.016 + Math.min(air, 10) * 0.25 + cam.big * 2.5;
+    if (cam.tun > 0.01) { const th = tun ? tun.h : 6; dist = lerp(dist, 4.6, cam.tun); hgt = lerp(hgt, Math.min(hgt, Math.max(1.4, th * 0.5)), cam.tun); } // inside a tunnel: tuck in under the roof
     const fx = Math.sin(cam.yaw), fz = Math.cos(cam.yaw);
     _cd.set(-fx * dist, hgt, -fz * dist);
     if (cam.reset) { cam.off.copy(_cd); cam.reset = false; }
@@ -1463,6 +1730,11 @@ function updateCamera(dt) {
     camera.position.set(t.x + Math.sin(cam.orbitA) * R, t.y + 2.8, t.z + Math.cos(cam.orbitA) * R); camGroundClamp(camera.position, 1.5);
     _cl.set(t.x, t.y + 0.9, t.z); camera.lookAt(_cl); cam.fov = damp(cam.fov, 55, 2, dt);
     if (typeof ART.setSpeedFx === 'function') try { ART.setSpeedFx(0); } catch (e) { }
+  } else if (cam.mode === 'turntable') { // v8 rider select: fixed camera, the rider spins on the spot
+    const t = cam.target, yaw = Turntable.camYaw, R = Turntable.dist;
+    camera.position.set(t.x + Math.sin(yaw) * R, t.y + 1.0, t.z + Math.cos(yaw) * R); camGroundClamp(camera.position, 1.2);
+    _cl.set(t.x, t.y - 0.1, t.z); camera.lookAt(_cl); cam.fov = damp(cam.fov, 34, 4, dt);
+    if (typeof ART.setSpeedFx === 'function') try { ART.setSpeedFx(0); } catch (e) { }
   } else if (cam.mode === 'preview') {
     cam.orbitA += dt * 0.25;
     const t = cam.target; const a = cam.orbitA * 0.6;
@@ -1486,7 +1758,7 @@ function updateCamera(dt) {
     if (typeof ART.setSpeedFx === 'function') try { ART.setSpeedFx(0); } catch (e) { }
   }
   // shift the picture up when a menu panel covers the bottom of the screen
-  const offT = cam.mode === 'orbit' ? 0.33 : cam.mode === 'preview' ? 0.16 : 0;
+  const offT = cam.mode === 'orbit' ? 0.33 : cam.mode === 'preview' ? 0.16 : cam.mode === 'turntable' ? Turntable.viewOff : 0;
   const prevOff = cam.viewOff || 0; cam.viewOff = Math.abs(offT - prevOff) < 0.002 ? offT : damp(prevOff, offT, 5, dt);
   let proj = false;
   if (cam.viewOff !== prevOff) {
@@ -1600,14 +1872,14 @@ const PickupVis = {
 const _up = new V3(0, 1, 0);
 const _lt = new V3();
 function labelSprite(text, color) {
-  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const x = cv.getContext('2d');
-  x.font = "34px 'Lilita One', 'Arial Black', sans-serif"; const tw = Math.min(236, x.measureText(text).width + 30);
-  const x0 = (256 - tw) / 2; x.beginPath(); x.moveTo(x0 + 14, 6); x.lineTo(x0 + tw - 14, 4); x.quadraticCurveTo(x0 + tw - 2, 6, x0 + tw - 4, 30); x.quadraticCurveTo(x0 + tw - 2, 56, x0 + tw - 16, 56); x.lineTo(x0 + 14, 58); x.quadraticCurveTo(x0 + 2, 56, x0 + 4, 32); x.quadraticCurveTo(x0 + 3, 7, x0 + 14, 6); x.closePath();
+  const CW = 320, cv = document.createElement('canvas'); cv.width = CW; cv.height = 64; const x = cv.getContext('2d');
+  x.font = "34px 'Lilita One', 'Arial Black', sans-serif"; const tw = Math.min(CW - 14, x.measureText(text).width + 30);
+  const x0 = (CW - tw) / 2; x.beginPath(); x.moveTo(x0 + 14, 6); x.lineTo(x0 + tw - 14, 4); x.quadraticCurveTo(x0 + tw - 2, 6, x0 + tw - 4, 30); x.quadraticCurveTo(x0 + tw - 2, 56, x0 + tw - 16, 56); x.lineTo(x0 + 14, 58); x.quadraticCurveTo(x0 + 2, 56, x0 + 4, 32); x.quadraticCurveTo(x0 + 3, 7, x0 + 14, 6); x.closePath();
   x.fillStyle = color || C.cloud; x.fill(); x.lineWidth = 6; x.strokeStyle = C.ink; x.stroke();
-  x.fillStyle = C.ink; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, 128, 33, 220);
+  x.fillStyle = C.ink; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, CW / 2, 33, tw - 26);
   const tex = new THREE.CanvasTexture(cv); tex.minFilter = THREE.LinearFilter;
   const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true });
-  const s = new THREE.Sprite(mat); s.center.set(0.5, 0); s.renderOrder = 9; s.scale.set(2.6, 0.65, 1); s.layers.set(1); return s;
+  const s = new THREE.Sprite(mat); s.center.set(0.5, 0); s.renderOrder = 9; s.scale.set(2.6 * CW / 256, 0.65, 1); s.layers.set(1); return s;
 }
 
 // ---------------------------------------------------------------- TOUR (career)
@@ -1650,11 +1922,16 @@ const Events = {
     this.rivals.forEach(rv => { rv.model.root.visible = false; if (rv.label) rv.model.root.remove(rv.label); });
     this.rivals = [];
     if (ev.type === 'race') {
-      const n = Math.min(5, RIVAL_IDX.length);
+      // v8: the field is drawn from the whole rival pool (seeded per event, so each race has its own regulars),
+      // never your own rider
+      const pool = RIVAL_IDX.filter(ci => ci !== G.charIdx); if (!pool.length) pool.push(...RIVAL_IDX);
       const tourIdx = Math.max(0, W.events.indexOf(ev)); const diff = W.events.length > 1 ? tourIdx / (W.events.length - 1) : 0.5;
+      const pr = mulberry32(7919 * (tourIdx + 1) + (ev.id || '').length * 31);
+      for (let k = pool.length - 1; k > 0; k--) { const j = Math.floor(pr() * (k + 1)); const t = pool[k]; pool[k] = pool[j]; pool[j] = t; }
+      const n = Math.min(5, pool.length);
       const lanes = [-5, 5, -10, 10, -2.5];
       for (let i = 0; i < n; i++) {
-        const ci = RIVAL_IDX[(i + tourIdx) % RIVAL_IDX.length];
+        const ci = pool[i];
         const rv = new Rival(ci, G.ride, i);
         rv.skill = 0.8 + diff * 0.35 + i * 0.05 + rnd() * 0.08; rv.ambient = false;
         rv.place(r, Math.max(0, 1 - (i % 3) * 3), clamp(lanes[i], -r.width * 0.4, r.width * 0.4), 0);
@@ -1662,6 +1939,7 @@ const Events = {
         if (!rv.label) { rv.label = labelSprite(rv.name, C.cloud); rv.label.position.set(0, 2.3, 0); }
         rv.model.root.add(rv.label);
         this.rivals.push(rv);
+        Portraits.request([ci]); // headshots for the results table
       }
     }
     Ambient.hide();
@@ -1737,14 +2015,14 @@ const Events = {
     const tgt = ev.targetScore || (ev.type === 'bigair' ? 2500 : 6000);
     if (ev.type === 'race') {
       const el = res.time;
-      const standings = [{ name: (CHARS[G.charIdx] || {}).name || 'You', t: el, you: true }];
+      const standings = [{ name: (CHARS[G.charIdx] || {}).name || 'You', t: el, you: true, ci: G.charIdx }];
       const ps = this.playerS; // fair comparison: where each rival is relative to the player when the player crosses the line
-      for (const rv of this.rivals) standings.push({ name: rv.name, t: rv.finished ? Math.min(rv.finishT, el - (rv.s - ps) / Math.max(10, rv.v)) : el + (ps - rv.s) / Math.max(10, rv.v) + 0.05 });
+      for (const rv of this.rivals) standings.push({ ci: rv.ci, name: rv.name, t: rv.finished ? Math.min(rv.finishT, el - (rv.s - ps) / Math.max(10, rv.v)) : el + (ps - rv.s) / Math.max(10, rv.v) + 0.05 });
       standings.sort((a, b) => a.t - b.t);
       const pos = standings.findIndex(s => s.you) + 1; this.rank = pos;
       medal = pos === 1 ? 3 : pos === 2 ? 2 : pos === 3 ? 1 : 0;
       title = ordinal(pos) + ' PLACE';
-      lines = standings.map((s, i) => [ordinal(i + 1) + '  ' + s.name, fmtTime(s.t), s.you]);
+      lines = standings.map((s, i) => [ordinal(i + 1) + '  ' + s.name, fmtTime(s.t), s.you, s.ci]);
       this.storeBest(ev, el, true);
     } else if (ev.type === 'slalom') {
       const par = ev.parTime || Math.min(ev.timeLimit || 1e9, this.route.length / 22);
@@ -1856,6 +2134,7 @@ function medalSVG(m, size) {
 const K = { paper: '#FFFCF3', ink: '#1F1512', red: '#EF3B2D', yel: '#FFD23A', cyan: '#2EB2E6', green: '#27A35B', pink: '#FF6FA8', orange: '#FF8A2A', purple: '#7A5CFF', blue: '#2F6FE0', tape: 'rgba(247,236,196,.93)' };
 const MK = "'Permanent Marker','Marker Felt','Lilita One','Arial Black',cursive";
 const LL = "'Lilita One','Arial Black',system-ui,sans-serif";
+const AN = "'Anton','Bebas Neue','Impact','Arial Narrow Bold','Lilita One',sans-serif"; // v8: bold condensed poster type
 const GRAPH = `linear-gradient(rgba(46,178,230,.13) 1px,transparent 1px),linear-gradient(90deg,rgba(46,178,230,.13) 1px,transparent 1px)`;
 const SCRIB = (col) => `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 14' preserveAspectRatio='none'><path d='M2 8 C30 2 50 12 80 6 S130 3 160 8 S190 6 198 5' stroke='${col.replace('#', '%23')}' stroke-width='5' fill='none' stroke-linecap='round'/><path d='M8 11 C40 7 70 13 110 9 S170 8 194 10' stroke='${col.replace('#', '%23')}' stroke-width='2.5' fill='none' stroke-linecap='round' opacity='.7'/></svg>")`;
 const TORN = 'polygon(3% 0,97% 0,100% 14%,95% 30%,100% 48%,95% 66%,100% 84%,97% 100%,3% 100%,0 84%,5% 66%,0 48%,5% 30%,0 14%)';
@@ -1869,7 +2148,22 @@ const CSS = `
 .cp-touch.on{pointer-events:auto}
 .cp-scr{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;pointer-events:auto;touch-action:manipulation;
   padding:calc(env(safe-area-inset-top) + 14px) calc(env(safe-area-inset-right) + 14px) calc(env(safe-area-inset-bottom) + 16px) calc(env(safe-area-inset-left) + 14px)}
-.cp-scr.show{display:flex;animation:cpIn .35s cubic-bezier(.2,1.4,.4,1)}
+.cp-scr.show{display:flex;animation:cpFade .22s ease-out}
+.cp-scr.out{display:flex;animation:cpOut .24s ease-in forwards;pointer-events:none!important;z-index:2}
+.cp-scr.show>*{animation:cpRise .5s cubic-bezier(.2,1.25,.4,1) backwards}
+.cp-scr.show>*:nth-child(2){animation-delay:.04s}.cp-scr.show>*:nth-child(3){animation-delay:.08s}.cp-scr.show>*:nth-child(4){animation-delay:.12s}.cp-scr.show>*:nth-child(5){animation-delay:.16s}.cp-scr.show>*:nth-child(n+6){animation-delay:.2s}
+@keyframes cpFade{from{opacity:0}to{opacity:1}}
+@keyframes cpOut{to{opacity:0;translate:0 -16px;scale:.97}}
+@keyframes cpRise{from{opacity:0;translate:0 28px}to{opacity:1;translate:0 0}}
+/* v8: menus sit on a dark sprayed vignette so type pops off the 3D scene behind */
+.cp-scr.menu{isolation:isolate}
+.cp-scr.menu::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(120% 60% at 50% 108%,rgba(14,10,24,.78),rgba(14,10,24,0) 70%),linear-gradient(rgba(14,10,24,.45),rgba(14,10,24,0) 16%)}
+.cp-splat{position:absolute;pointer-events:none;z-index:-1}
+.cp-top{display:flex;align-items:center;gap:12px;width:100%;max-width:470px}
+.cp-top .tt{flex:1;display:flex;flex-direction:column;line-height:.9;min-width:0}
+.cp-top .tt .L{font-family:${AN};font-size:15px;letter-spacing:4px;color:#fff;opacity:.92;text-shadow:0 2px 0 ${K.ink}}
+.cp-top .tt b{font-family:${MK};font-weight:400;font-size:40px;color:#fff;transform:rotate(-5deg);transform-origin:left;margin-top:2px;white-space:nowrap;text-shadow:3px 3px 0 var(--tc,${K.red}),-2px -2px 0 ${K.ink},2px -2px 0 ${K.ink},-2px 2px 0 ${K.ink},2px 2px 0 ${K.ink}}
+.cp-top .tt .s{font-family:${MK};font-size:13px;color:#fff;margin-top:6px;opacity:.9;text-shadow:0 2px 0 ${K.ink}}
 .cp-scr.over{z-index:3}
 @keyframes cpIn{from{opacity:0;transform:translateY(18px) rotate(1deg) scale(.96)}to{opacity:1;transform:none}}
 /* sketchbook page panel, taped on */
@@ -1953,12 +2247,12 @@ const CSS = `
 .cp-tr{position:absolute;right:calc(env(safe-area-inset-right) + 12px);top:calc(env(safe-area-inset-top) + 14px);display:flex;flex-direction:column;align-items:flex-end;gap:10px}
 .cp-box{background:#fff;border:3px solid ${K.ink};border-radius:4px 12px 5px 10px;box-shadow:4px 5px 0 ${K.ink};padding:6px 12px 5px;line-height:1;position:relative;transform:rotate(-1.5deg)}
 .cp-box::before{content:'';position:absolute;top:-8px;left:-14px;width:44px;height:18px;background:${K.tape};clip-path:${TORN};transform:rotate(-38deg)}
-.cp-box .big{font-family:${LL};font-size:34px}
+.cp-box .big{font-family:${AN};font-size:34px;letter-spacing:.5px}
 .cp-box .sm{font-family:${MK};font-size:13px;letter-spacing:.3px}
 .cp-hbtns{display:flex;gap:12px;pointer-events:auto}
 .cp-gear svg{transition:transform .3s}.cp-gear:active svg{transform:rotate(60deg)}
 .cp-speed{position:absolute;left:calc(env(safe-area-inset-left) + 14px);bottom:calc(env(safe-area-inset-bottom) + 18px);line-height:.8;transform:rotate(-4deg);transform-origin:left bottom}
-.cp-speed .v{font-family:${LL};font-size:60px}
+.cp-speed .v{font-family:${AN};font-size:62px;letter-spacing:-1px}
 .cp-speed .u{font-family:${MK};font-size:16px;margin-left:4px}
 .cp-speed .sf{display:block;width:max-content;font-family:${MK};font-size:12px;margin-top:8px;background:${K.yel};border:2.5px solid ${K.ink};padding:3px 8px 1px;box-shadow:2px 2px 0 ${K.ink};transform:rotate(3deg);color:${K.ink}}
 .cp-boost{position:absolute;right:calc(env(safe-area-inset-right) + 16px);bottom:calc(env(safe-area-inset-bottom) + 20px);width:98px;height:98px;border-radius:50%;pointer-events:auto;touch-action:none;
@@ -1976,7 +2270,7 @@ const CSS = `
 .cp-combo .bar i{display:block;height:100%;background:${K.red};transform-origin:left}
 .cp-pops{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 276px);height:0}
 .cp-pop{position:absolute;left:3%;right:3%;text-align:center;opacity:0;pointer-events:none}
-.cp-pop .n{font-family:${MK};font-size:min(12vw,52px);line-height:1;color:#fff;-webkit-text-stroke:0;
+.cp-pop .n{font-family:${MK};font-size:min(12vw,52px);line-height:1;white-space:nowrap;color:#fff;-webkit-text-stroke:0;
   text-shadow:-3px -3px 0 ${K.ink},3px -3px 0 ${K.ink},-3px 3px 0 ${K.ink},3px 3px 0 ${K.ink},0 4px 0 ${K.ink},4px 0 0 ${K.ink},-4px 0 0 ${K.ink},0 -4px 0 ${K.ink},6px 7px 0 ${K.red}}
 .cp-pop.q0 .n{text-shadow:-3px -3px 0 ${K.ink},3px -3px 0 ${K.ink},-3px 3px 0 ${K.ink},3px 3px 0 ${K.ink},0 4px 0 ${K.ink},4px 0 0 ${K.ink},-4px 0 0 ${K.ink},0 -4px 0 ${K.ink},6px 7px 0 ${K.cyan}}
 .cp-pop .s{display:inline-block;margin-top:8px;font-family:${MK};font-size:18px;padding:4px 14px 2px;border:3px solid ${K.ink};border-radius:3px 10px 4px 9px;background:#fff;box-shadow:3px 3px 0 ${K.ink};transform:rotate(2deg)}
@@ -2014,10 +2308,82 @@ const CSS = `
 .cp-res-medal{display:flex;justify-content:center;margin:-4px 0 4px;animation:cpMed 1s cubic-bezier(.2,1.6,.4,1)}
 @keyframes cpMed{0%{transform:scale(0) rotate(-200deg)}100%{transform:none}}
 .cp-rows{margin:8px 0 14px;font-size:15px}
-.cp-rows div{display:flex;justify-content:space-between;padding:5px 4px;border-bottom:2.5px dashed rgba(31,21,18,.25)}
+.cp-rows .rw-ph{width:30px;height:34px;margin:-9px 6px -9px -2px;vertical-align:middle}
+.cp-rows div{display:flex;justify-content:space-between;align-items:center;padding:5px 4px;border-bottom:2.5px dashed rgba(31,21,18,.25)}
 .cp-rows div.you{background:${K.yel};border-radius:3px 8px 4px 7px;border-bottom-color:transparent;transform:rotate(-.8deg)}
 .cp-loadbar{width:min(70vw,280px);height:22px;border:3.5px solid ${K.ink};border-radius:4px 10px 5px 9px;background:#fff;overflow:hidden;margin-top:14px;box-shadow:3px 4px 0 ${K.ink}}
 .cp-loadbar i{display:block;height:100%;width:0;background:repeating-linear-gradient(-45deg,${K.red} 0 10px,${K.yel} 10px 20px);transition:width .2s}
+/* ---- v8 roster (rider select) */
+.cp-scr.rs{padding:calc(env(safe-area-inset-top) + 8px) 0 calc(env(safe-area-inset-bottom) + 12px);isolation:isolate}
+.cp-scr.rs::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(rgba(14,10,24,.62),rgba(14,10,24,0) 17%,rgba(14,10,24,0) 40%,rgba(14,10,24,.5) 62%,rgba(14,10,24,.82))}
+.rs-top{display:flex;align-items:center;gap:12px;width:100%;padding:0 14px;max-width:470px}
+.rs-title{flex:1;display:flex;flex-direction:column;line-height:.9}
+.rs-title .L{font-family:${AN};font-size:15px;letter-spacing:4px;color:#fff;opacity:.9}
+.rs-title b{font-weight:400;font-size:40px;color:#fff;transform:rotate(-5deg);transform-origin:left;margin-top:2px;text-shadow:3px 3px 0 var(--rc,${K.red}),-2px -2px 0 ${K.ink},2px -2px 0 ${K.ink},-2px 2px 0 ${K.ink},2px 2px 0 ${K.ink}}
+.rs-count{font-family:${AN};color:#fff;font-size:34px;line-height:1;text-shadow:3px 3px 0 ${K.ink}}
+.rs-count small{font-size:16px;opacity:.8;margin-left:2px}
+.rs-stage{flex:1;min-height:140px;width:100%;position:relative;touch-action:pan-y;max-width:470px}
+.rs-big{position:absolute;left:8px;top:-4px;font-family:${AN};font-size:150px;line-height:1;color:transparent;-webkit-text-stroke:3px rgba(255,255,255,.55);pointer-events:none;letter-spacing:-4px}
+.rs-arr{position:absolute;top:46%;width:46px;height:46px;border-radius:50%;border:3px solid ${K.ink};background:#fff;color:${K.ink};display:grid;place-items:center;box-shadow:3px 4px 0 ${K.ink};padding:0;cursor:pointer}
+.rs-arr:active{transform:translate(2px,3px);box-shadow:1px 1px 0 ${K.ink}}
+.rs-arr.l{left:12px}.rs-arr.r{right:12px}
+.rs-hint{position:absolute;bottom:2px;left:50%;transform:translateX(-50%) rotate(-3deg);font-size:13px;color:#fff;opacity:.85;text-shadow:0 2px 0 ${K.ink}}
+.rs-card{width:calc(100% - 28px);max-width:440px;position:relative;background:${K.paper};border:3px solid ${K.ink};border-radius:5px 14px 7px 12px;box-shadow:6px 7px 0 ${K.ink};padding:34px 14px 12px;margin-top:20px}
+.rs-card::after{content:'';position:absolute;right:16px;top:-12px;width:64px;height:24px;background:${K.tape};clip-path:${TORN};transform:rotate(8deg)}
+.rs-name{position:absolute;left:-10px;top:-28px;max-width:calc(100% + 2px);background:var(--rc,${K.red});border:3px solid ${K.ink};padding:3px 16px 0;transform:rotate(-3deg);box-shadow:0 0 0 3px #fff,5px 6px 0 3px ${K.ink};border-radius:3px 9px 4px 8px}
+.rs-name .nm{display:block;font-family:${AN};font-size:38px;line-height:1.12;color:#fff;letter-spacing:1px;text-shadow:3px 3px 0 ${K.ink};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rs-name.go{animation:rsName .5s cubic-bezier(.2,1.5,.4,1)}
+@keyframes rsName{0%{transform:translateX(-30px) rotate(-9deg) scale(.8);opacity:0}100%{transform:rotate(-3deg);opacity:1}}
+.rs-tags{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 6px;min-height:26px}
+.rs-tag{display:inline-flex;align-items:center;gap:5px;font-family:${MK};font-size:13px;padding:2px 9px 0;border:2.5px solid ${K.ink};border-radius:3px 9px 4px 8px;background:#fff;box-shadow:2px 2px 0 ${K.ink};transform:rotate(-2deg)}
+.rs-tag.pf{background:${K.yel}}.rs-tag.me{background:${K.ink};color:#fff;transform:rotate(2deg)}
+.rs-tag svg{margin:-3px 0}
+.rs-blurb{font-size:14px;line-height:1.25;font-weight:800;margin-bottom:8px;min-height:35px}
+.rs-stats{display:grid;gap:5px}
+.rs-st{display:flex;align-items:center;gap:8px}
+.rs-st b{width:64px;font-weight:400;font-size:15px;text-transform:uppercase}
+.rs-st .bar{flex:1;display:flex;gap:4px;transform:skewX(-16deg)}
+.rs-st .bar i{flex:1;height:14px;border:2.5px solid ${K.ink};background:#fff;transition:background .25s}
+.rs-st .bar i.on{background:var(--rc,${K.red})}
+.rs-st em{font-style:normal;font-family:${AN};font-size:20px;width:16px;text-align:right}
+.rs-strip{width:100%;display:flex;gap:12px;overflow-x:auto;padding:16px 16px 10px;-webkit-overflow-scrolling:touch;scrollbar-width:none;max-width:470px;touch-action:pan-x}
+.rs-strip::-webkit-scrollbar{display:none}
+.rs-tile{flex:0 0 62px;height:74px;position:relative;border:3px solid ${K.ink};border-radius:7px 12px 6px 11px;background:var(--c);box-shadow:3px 4px 0 ${K.ink};padding:0;cursor:pointer;transition:transform .18s cubic-bezier(.2,1.6,.4,1),box-shadow .18s}
+.rs-tile .ph{position:absolute;inset:0;overflow:hidden;border-radius:4px 9px 3px 8px;display:grid;place-items:center;background-image:radial-gradient(rgba(255,255,255,.28) 22%,transparent 24%);background-size:8px 8px}
+.rs-tile .ph img{position:absolute;width:118%;left:-9%;bottom:-8%}
+.rs-tile .ph b{font-weight:400;font-size:30px;color:#fff;text-shadow:0 3px 0 ${K.ink}}
+.rs-tile .no{position:absolute;left:-7px;top:-10px;font-size:12px;line-height:1;background:#fff;border:2px solid ${K.ink};padding:2px 4px 1px;transform:rotate(-8deg);z-index:1}
+.rs-tile.sel{transform:translateY(-7px) rotate(-3deg) scale(1.1);box-shadow:0 0 0 3px #fff,0 0 0 6px ${K.yel},5px 7px 0 6px ${K.ink};z-index:1}
+.rs-tile.sel .no{background:${K.yel}}
+.rs-go{width:calc(100% - 28px);max-width:440px;min-height:62px;font-size:27px;margin-top:2px}
+/* ---- v8 title crew + main menu */
+.tl-crew{display:flex;justify-content:center;height:96px;margin-bottom:14px;width:100%}
+.tl-crew img{width:78px;height:89px;margin:0 -9px;transform:rotate(var(--r));filter:drop-shadow(3px 4px 0 rgba(23,18,28,.85));opacity:0}
+.tl-crew.go img{animation:tlCrew .55s cubic-bezier(.2,1.6,.4,1) forwards;animation-delay:var(--d)}
+@keyframes tlCrew{from{opacity:0;transform:translateY(40px) rotate(0) scale(.5)}to{opacity:1;transform:rotate(var(--r))}}
+.md-head{display:flex;align-items:flex-start;width:100%;max-width:470px}
+.md-head .md-logo{flex:1;margin-top:2px}
+.md-rider{display:flex;align-items:center;gap:12px;width:100%;max-width:440px;background:${K.paper};border:3px solid ${K.ink};border-radius:6px 14px 7px 12px;box-shadow:5px 6px 0 ${K.ink};padding:8px 14px 8px 8px;margin-bottom:16px;text-align:left;color:${K.ink};cursor:pointer;transform:rotate(-1deg);font:inherit}
+.md-rider:active{translate:2px 3px;box-shadow:2px 2px 0 ${K.ink}}
+.md-rider .ph{flex:0 0 60px;height:66px;border:3px solid ${K.ink};border-radius:6px 10px 5px 9px;background:var(--rc);background-image:radial-gradient(rgba(255,255,255,.28) 22%,transparent 24%);background-size:8px 8px;position:relative;overflow:hidden;display:grid;place-items:center}
+.md-rider .ph img{position:absolute;width:118%;left:-9%;bottom:-8%}
+.md-rider .ph b{font-weight:400;font-size:30px;color:#fff;text-shadow:0 3px 0 ${K.ink}}
+.md-rider .tx{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1}
+.md-rider .k{font-size:12px;opacity:.7}
+.md-rider .n{font-family:${AN};font-size:28px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.md-rider .r{display:flex;align-items:center;gap:5px;font-family:${MK};font-size:13px}
+.md-rider .ch{font-size:15px;background:${K.yel};border:2.5px solid ${K.ink};padding:4px 9px 1px;border-radius:3px 9px 4px 8px;transform:rotate(3deg);box-shadow:2px 2px 0 ${K.ink}}
+.md-list{display:flex;flex-direction:column;gap:13px;margin-bottom:6px;width:100%;max-width:440px}
+.md-btn{position:relative;display:flex;align-items:center;gap:12px;width:100%;min-height:70px;padding:8px 16px 8px 12px;background:var(--c);color:var(--t,#fff);border:3px solid ${K.ink};border-radius:5px 14px 6px 12px;box-shadow:0 0 0 3px #fff,6px 7px 0 3px ${K.ink};text-align:left;cursor:pointer;font:inherit;overflow:visible;transition:translate .08s}
+.md-btn:nth-child(odd){transform:rotate(-1.2deg)}.md-btn:nth-child(even){transform:rotate(.9deg)}
+.md-btn:active{translate:3px 5px;box-shadow:0 0 0 3px #fff,2px 2px 0 3px ${K.ink}}
+.md-btn .ix{flex:0 0 auto;font-family:${AN};font-size:20px;color:${K.ink};background:#fff;border:2.5px solid ${K.ink};padding:3px 7px 2px;transform:rotate(-6deg);box-shadow:2px 2px 0 ${K.ink}}
+.md-btn .tx{flex:1;min-width:0;display:flex;flex-direction:column}
+.md-btn b{font-family:${AN};font-weight:400;font-size:34px;line-height:1.05;letter-spacing:1px;text-shadow:3px 3px 0 ${K.ink}}
+.md-btn[style*="--t"] b{text-shadow:3px 3px 0 #fff}
+.md-btn small{font-family:'Nunito',sans-serif;font-weight:900;font-size:13px;opacity:.95}
+.md-btn .pg{display:block;height:8px;margin-top:5px;border:2px solid ${K.ink};background:rgba(255,255,255,.35);border-radius:2px 5px 2px 4px;overflow:hidden;max-width:200px}
+.md-btn .pg i{display:block;height:100%;background:${K.yel}}
 /* settings */
 .cp-set{display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:2.5px dashed rgba(31,21,18,.2);min-height:54px}
 .cp-set:last-child{border-bottom:0}
@@ -2040,6 +2406,7 @@ const CSS = `
 .cp-tiltnote{font-size:12.5px;line-height:1.25;font-weight:800;margin:2px 0 6px;padding:7px 10px 6px;background:#FFF5C9;border:2.5px solid ${K.ink};border-radius:4px 10px 5px 9px;transform:rotate(-.4deg)}
 .cp-setscroll{overflow-y:auto;-webkit-overflow-scrolling:touch;max-height:calc(100vh - 210px);margin:0 -4px;padding:0 4px}
 .cp-toast{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom) + 118px);transform:translateX(-50%) rotate(-2deg);z-index:9;display:none;font-family:${MK};font-size:17px;background:${K.yel};border:3px solid ${K.ink};padding:7px 14px 4px;box-shadow:4px 5px 0 ${K.ink};white-space:nowrap;pointer-events:none;border-radius:3px 10px 4px 9px}
+.cp-toast.top{bottom:auto;top:calc(env(safe-area-inset-top) + 80px)}
 .cp-toast.go{display:block;animation:cpToast 2.8s ease forwards}
 @keyframes cpToast{0%{opacity:0;transform:translateX(-50%) translateY(-12px) rotate(-6deg)}10%{opacity:1;transform:translateX(-50%) rotate(-2deg)}85%{opacity:1}100%{opacity:0}}
 .cp-flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:4}
@@ -2053,7 +2420,7 @@ const UI = (() => {
   const ui = document.getElementById('ui') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'ui' }));
   const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
   try { // marker font for the sketchbook look (Google Fonts is allowed by the page rules)
-    if (!document.querySelector('link[data-cp-font]')) { const lk = document.createElement('link'); lk.rel = 'stylesheet'; lk.dataset.cpFont = 1; lk.href = 'https://fonts.googleapis.com/css2?family=Permanent+Marker&display=swap'; document.head.appendChild(lk); }
+    if (!document.querySelector('link[data-cp-font]')) { const lk = document.createElement('link'); lk.rel = 'stylesheet'; lk.dataset.cpFont = 1; lk.href = 'https://fonts.googleapis.com/css2?family=Anton&family=Permanent+Marker&display=swap'; document.head.appendChild(lk); }
   } catch (e) { }
   const touch = document.createElement('div'); touch.className = 'cp-touch'; ui.appendChild(touch); bindInput(touch);
   touch.addEventListener('pointerdown', () => { if (hint.classList.contains('show') && G.sim - hintT > 2.5) hideHint(); });
@@ -2087,8 +2454,29 @@ const UI = (() => {
   let popI = 0;
   const screens = {};
   function screen(id) { if (!screens[id]) { const s = document.createElement('div'); s.className = 'cp-scr'; s.dataset.id = id; ui.appendChild(s); screens[id] = s; } return screens[id]; }
-  function closeScreens() { for (const k in screens) screens[k].classList.remove('show'); }
-  function show(id, html) { closeScreens(); const s = screen(id); s.innerHTML = html; s.classList.add('show'); return s; }
+  // v8: screens leave with a quick lift-and-fade while the next one rises in (children staggered), with a soft whoosh
+  function retire(o) { if (!o.classList.contains('show')) return; o.classList.remove('show'); o.classList.add('out'); clearTimeout(o._ot); o._ot = setTimeout(() => o.classList.remove('out'), 260); }
+  let lastShown = '';
+  function closeScreens() { for (const k in screens) retire(screens[k]); lastShown = ''; }
+  function show(id, html) {
+    const s = screen(id);
+    for (const k in screens) if (screens[k] !== s) retire(screens[k]);
+    clearTimeout(s._ot); s.classList.remove('out', 'show'); s.innerHTML = html; void s.offsetWidth; s.classList.add('show');
+    if (lastShown && lastShown !== id) Sound.sfx.whoosh(true);
+    lastShown = id; return s;
+  }
+  // a sprayed paint splat (seeded blob with drips) for menu collage decoration
+  function splat(col, seed, w, style) {
+    const r = mulberry32(seed * 977 + 13); let d = ''; const n = 22;
+    for (let i = 0; i <= n; i++) { const a = i / n * TAU, rr = 38 + r() * 9 + (r() < 0.18 ? 10 : 0); const x = 50 + Math.cos(a) * rr, y = 50 + Math.sin(a) * rr * 0.8; d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); }
+    let drips = ''; for (let i = 0; i < 4; i++) { const x = 28 + r() * 44, l = 12 + r() * 30; drips += `<path d="M${x.toFixed(1)} 70v${l.toFixed(1)}" stroke="${col}" stroke-width="${(2 + r() * 3).toFixed(1)}" stroke-linecap="round"/>`; }
+    let dots = ''; for (let i = 0; i < 9; i++) { const a = r() * TAU, rr = 48 + r() * 12; dots += `<circle cx="${(50 + Math.cos(a) * rr).toFixed(1)}" cy="${(50 + Math.sin(a) * rr * 0.8).toFixed(1)}" r="${(0.8 + r() * 2.2).toFixed(1)}" fill="${col}"/>`; }
+    return `<svg class="cp-splat" style="width:${w}px;${style || ''}" viewBox="-10 -10 120 125"><path d="${d}Z" fill="${col}"/>${drips}${dots}</svg>`;
+  }
+  function topBar(kicker, word, opts) { // the shared SSX-style screen header: back sticker, small caps kicker over a sprayed marker word
+    opts = opts || {};
+    return `<div class="cp-top" style="--tc:${opts.color || K.red}">${opts.noBack ? '' : `<button class="cp-btn cream round b-back" aria-label="Back">${ICON.back}</button>`}<div class="tt"><span class="L">${kicker}</span><b>${word}</b>${opts.sub ? `<span class="s">${opts.sub}</span>` : ''}</div>${opts.right || ''}</div>`;
+  }
   // `first` runs synchronously at the very top of the tap handler (iOS motion permission must be asked there, before anything async)
   function on(root, sel, fn, snd, first) { root.querySelectorAll(sel).forEach(b => b.addEventListener('click', e => { e.stopPropagation(); if (first) { try { first(b, e); } catch (er) { console.warn(er); } } Sound.start(); if (snd !== false) Sound.sfx.click(); fn(b, e); })); }
   // HUD buttons
@@ -2100,7 +2488,7 @@ const UI = (() => {
   const bUp = e => { IN.boostHeld = false; el.boost.classList.remove('press'); };
   el.boost.addEventListener('pointerup', bUp); el.boost.addEventListener('pointercancel', bUp); el.boost.addEventListener('pointerleave', bUp);
   function setupMini() { } // v5: no HUD minimap (the round map lives on the gondola screen)
-  function toast(msg) { toastEl.textContent = msg; toastEl.classList.remove('go'); void toastEl.offsetWidth; toastEl.classList.add('go'); }
+  function toast(msg) { toastEl.classList.toggle('top', G.state !== 'ride'); toastEl.textContent = msg; toastEl.classList.remove('go'); void toastEl.offsetWidth; toastEl.classList.add('go'); }
   function flash() { flashEl.classList.remove('go'); void flashEl.offsetWidth; flashEl.classList.add('go'); }
   // ---- popups
   // v5 polish: ONE big centre callout at a time. Popups queue (game time), the countdown/TRY text pre-empts them,
@@ -2112,7 +2500,8 @@ const UI = (() => {
     hidePop(popCur);
     p.n.textContent = a.name; p.s.textContent = a.sub; p.s.style.display = a.sub ? '' : 'none'; p.n.style.display = a.name ? '' : 'none';
     p.d.className = 'cp-pop q' + a.q + (a.wipe ? ' wipe' : '') + (a.mega ? ' mega' : '');
-    p.n.style.fontSize = a.name.length > 22 ? 'min(7.6vw,34px)' : a.name.length > 14 ? (a.mega ? 'min(10.5vw,46px)' : 'min(9vw,40px)') : '';
+    { const L = a.name.length, vw = Math.min(window.innerWidth, 480) * 0.94; // v8: long SSX-style names (Switch Hip Transfer 540...) always fit one line
+      p.n.style.fontSize = L > 12 ? Math.max(18, Math.min(a.mega ? 66 : 52, Math.floor(vw / (L * 0.62)))) + 'px' : ''; }
     p.d.style.opacity = ''; p.d.style.top = '0px'; p.top = 0; p.t = G.time;
     void p.d.offsetWidth; p.d.classList.add('go');
     popCur = p; popUntil = G.time + (a.mega ? 1.9 : a.big ? 1.5 : 1.15);
@@ -2174,6 +2563,8 @@ const UI = (() => {
       <b>RELEASE</b><span>jump! hold longer first for a bigger pop</span>
       <b>IN AIR</b><span>${air}</span>
       <b>KICKERS</b><span>hit them straight and fast; the big ones send you</span>
+      <b>RAILS</b><span>drop onto rails &amp; boxes to grind · drag sideways to switch slide · release to hop off</span>
+      <b>WALLS</b><span>hit a wall or steep bank at an angle to wall-ride it</span>
       <b>BOOST</b><span>fills from tricks, rings &amp; smooth landings</span>
       ${ride ? '<b>' + (k === 'sled' ? 'SLED' : 'SKIS') + '</b><span>' + ride + '</span>' : ''}</div>
       <div class="cp-sub" style="text-align:center;margin-top:8px;font-size:12px">⚙ settings: tilt steering, night mode, sound</div>`;
@@ -2225,43 +2616,83 @@ const UI = (() => {
     G.state = 'title'; hideHud(); cam.mode = 'fly';
     const word = (w, cols) => w.split('').map((ch, i) => `<span style="color:${cols[i % cols.length]}">${ch}</span>`).join('');
     const s = show('title', `<div style="width:100%;display:flex;justify-content:flex-end"><button class="cp-btn cream round cp-gear b-set" aria-label="Settings">${ICON.gear}</button></div>
-      <div class="cp-logo"><svg class="cp-doodle" style="left:-6%;top:-10px" width="58" height="58" viewBox="0 0 60 60"><path d="M30 4l6 17 18 1-14 11 5 18-15-10-15 10 5-18L6 22l18-1z" fill="${K.yel}" stroke="${K.ink}" stroke-width="3.5" stroke-linejoin="round"/></svg>
-      <svg class="cp-doodle" style="right:-4%;top:38%" width="64" height="40" viewBox="0 0 64 40"><path d="M4 30c8-22 18-22 22-6s14 14 18-4 14-14 16 0" fill="none" stroke="${K.cyan}" stroke-width="5" stroke-linecap="round"/></svg>
+      <div class="cp-logo">${splat(K.cyan, 3, 300, 'left:50%;top:-6px;margin-left:-150px;opacity:.85')}${splat(K.pink, 8, 150, 'right:-8%;top:48%;opacity:.9')}<svg class="cp-doodle" style="left:-6%;top:-10px" width="58" height="58" viewBox="0 0 60 60"><path d="M30 4l6 17 18 1-14 11 5 18-15-10-15 10 5-18L6 22l18-1z" fill="${K.yel}" stroke="${K.ink}" stroke-width="3.5" stroke-linejoin="round"/></svg>
       <svg class="cp-doodle" style="left:1%;bottom:-4px" width="44" height="52" viewBox="0 0 44 52"><path d="M26 2L6 30h13l-5 20 24-30H24z" fill="${K.yel}" stroke="${K.ink}" stroke-width="3.5" stroke-linejoin="round"/></svg><div class="pre">ONE MOUNTAIN · EVERY SIDE</div>
-      <div class="w" style="font-size:min(30vw,140px)">${word('PEAK', ['#fff', K.cyan, '#fff', K.yel])}</div>
+      <div class="w" style="font-size:min(30vw,140px)">${word('PEAK', ['#fff', K.yel, '#fff', K.yel])}</div>
       <div class="ribbon">TOUR</div><br><div class="tagline">boards · skis · sleds · send it</div></div>
       <div class="cp-spacer"></div>
+      <div class="tl-crew"></div>
       <div class="cp-col" style="max-width:340px"><button class="cp-btn green b-play" style="font-size:38px;min-height:78px">PLAY!</button>
-      <div class="cp-sub ink M cp-blink" style="text-align:center;font-size:16px">sound on · portrait · one thumb</div></div>`);
+      <div class="cp-sub M cp-blink" style="text-align:center;font-size:15px;color:#fff;text-shadow:0 2px 0 ${K.ink}">sound on · portrait · one thumb</div></div>`);
+    s.classList.add('menu');
+    // the crew: a fanned row of rider stickers (filled in as the headshots render)
+    const crew = $('.tl-crew', s), pick = PLAYER_IDX.slice(0, 6);
+    const fill = () => { if (!s.classList.contains('show')) return; const urls = pick.map(ci => Portraits.get(ci)).filter(Boolean); if (urls.length < Math.min(4, pick.length) && Portraits.queue.length) return;
+      crew.innerHTML = urls.slice(0, 6).map((u, k) => `<img alt="" src="${u}" style="--r:${(k - (urls.length - 1) / 2) * 7}deg;--d:${k * 70}ms">`).join(''); crew.classList.add('go'); };
+    Portraits.request(pick); Portraits.wait('screen', fill); fill();
     on(s, '.b-play', () => { if (save.picked) modesScreen(); else riderScreen(); }, true, () => { Settings.resumeTilt(); Music.play('menu'); });
     on(s, '.b-set', () => settingsScreen(() => titleScreen()), true, () => Settings.resumeTilt());
   }
   function statPips(v) { let h = ''; for (let i = 1; i <= 5; i++) h += `<div class="cp-pip ${i <= v ? 'on' : ''}"></div>`; return h; }
-  function riderScreen() {
+  // v8 roster: SSX-style rider select for any number of riders (turntable stage, sticker strip, stats, preferred ride)
+  const RIDE_LABEL = { board: 'BOARD', ski: 'SKIS', sled: 'SLED' };
+  const _pc = new THREE.Color(), _hsl = {};
+  function riderCol(ch) { // the rider's signature colour, picked so white type and the stat bars still read on it
+    const c = (ch && ch.colors) || {}; const cand = [c.jacket, c.accent, c.pants, ch && ch.color];
+    for (const h of cand) { if (typeof h !== 'string') continue; try { _pc.set(h); _pc.getHSL(_hsl); } catch (e) { continue; } if (_hsl.l > 0.18 && _hsl.l < 0.66 && _hsl.s > 0.3) return h; }
+    return K.red;
+  }
+  function riderScreen(back) {
     G.state = 'select'; hideHud();
-    let i = Math.max(0, PLAYER_IDX.indexOf(G.charIdx));
-    const s = show('rider', `<div class="cp-panel" style="max-width:300px;text-align:center;padding:6px 10px"><div class="cp-h" style="font-size:24px;margin:0">PICK YOUR RIDER</div></div>
-      <div class="cp-spacer"></div>
-      <div class="cp-panel tilt"><div class="cp-stripe"></div>
-        <div style="display:flex;align-items:center;gap:8px"><button class="cp-btn cream round b-prev">${ICON.back}</button>
-        <div style="flex:1;text-align:center"><div class="cp-h nm" style="font-size:32px"></div><div class="cp-sub bl"></div></div>
-        <button class="cp-btn cream round b-next">${ICON.next}</button></div>
-        <div class="stats" style="margin:10px auto 12px;width:max-content"></div>
-        <div class="cp-row"><button class="cp-btn green b-ok">THIS ONE!</button></div></div>`);
-    const refresh = () => {
-      const ci = PLAYER_IDX[i]; const ch = CHARS[ci] || {}; G.charIdx = ci;
-      $('.nm', s).textContent = ch.name || 'Rider ' + (i + 1); $('.bl', s).textContent = ch.blurb || '';
-      $('.stats', s).innerHTML = ['speed', 'tricks', 'air'].map(k => `<div class="cp-stat"><b>${k.toUpperCase()}</b>${statPips(stat(ci, k))}</div>`).join('');
-      setPreview();
+    const list = PLAYER_IDX.slice(); let i = Math.max(0, list.indexOf(G.charIdx));
+    const pad2 = n => (n < 10 ? '0' : '') + n;
+    Portraits.request([list[i]].concat(list));
+    const strip = list.map((ci, k) => { const ch = CHARS[ci] || {}, col = riderCol(ch);
+      return `<button class="rs-tile" data-k="${k}" style="--c:${esc(col)}" aria-label="${esc(ch.name || 'Rider')}"><span class="ph"><b class="M">${esc((ch.name || '?')[0])}</b></span><span class="no L">${pad2(k + 1)}</span></button>`; }).join('');
+    const s = show('rider', `<div class="rs-top"><button class="cp-btn cream round b-back" aria-label="Back">${ICON.back}</button><div class="rs-title"><span class="L">PICK YOUR</span><b class="M">rider</b></div><div class="rs-count L"><span class="c">01</span><small>/${pad2(list.length)}</small></div></div>
+      <div class="rs-stage"><div class="rs-big L"></div><button class="rs-arr l b-prev" aria-label="Previous rider">${ICON.back}</button><button class="rs-arr r b-next" aria-label="Next rider">${ICON.next}</button><div class="rs-hint M">swipe ⟷</div></div>
+      <div class="rs-card"><div class="rs-name"><span class="nm L"></span></div>
+        <div class="rs-tags"></div><div class="rs-blurb"></div><div class="rs-stats"></div></div>
+      <div class="rs-strip">${strip}</div>
+      <button class="cp-btn green rs-go b-ok"><span class="lab">RIDE</span></button>`);
+    s.classList.add('rs');
+    const tiles = [...s.querySelectorAll('.rs-tile')], stripEl = $('.rs-strip', s);
+    const setPh = (ci, url) => { const k = list.indexOf(ci); if (k < 0 || !url) return; const ph = tiles[k] && $('.ph', tiles[k]); if (ph && !ph.querySelector('img')) { ph.innerHTML = `<img alt="" src="${url}">`; } };
+    list.forEach(ci => setPh(ci, Portraits.get(ci)));
+    Portraits.wait('screen', setPh);
+    const refresh = (dir) => {
+      const ci = list[i]; const ch = CHARS[ci] || {}; const prevCi = G.charIdx; G.charIdx = ci;
+      s.style.setProperty('--rc', riderCol(ch));
+      $('.rs-count .c', s).textContent = pad2(i + 1); $('.rs-big', s).textContent = pad2(i + 1);
+      const nm = $('.nm', s); nm.textContent = (ch.name || 'Rider ' + (i + 1)).toUpperCase(); nm.parentNode.classList.remove('go'); void nm.offsetWidth; nm.parentNode.classList.add('go');
+      nm.style.fontSize = nm.textContent.length > 14 ? '30px' : '';
+      const pf = RIDES.includes(ch.pref) ? ch.pref : null, extra = ch.tag || ch.style || ch.hometown || ch.from || ch.discipline || '';
+      $('.rs-tags', s).innerHTML = (pf ? `<span class="rs-tag pf">${ICON[pf].replace(/width="64" height="64"/, 'width="22" height="22"')}<span>${RIDE_LABEL[pf]}</span></span>` : '') + (extra ? `<span class="rs-tag x">${esc(extra)}</span>` : '') + (ci === save.rider && save.picked ? '<span class="rs-tag me">YOUR RIDER</span>' : '');
+      $('.rs-blurb', s).textContent = ch.blurb || '';
+      $('.rs-stats', s).innerHTML = ['speed', 'tricks', 'air'].map(k => { const v = stat(ci, k); let seg = ''; for (let q = 1; q <= 5; q++) seg += `<i class="${q <= v ? 'on' : ''}" style="transition-delay:${q * 40}ms"></i>`; return `<div class="rs-st"><b class="M">${k}</b><span class="bar">${seg}</span><em class="L">${v}</em></div>`; }).join('');
+      tiles.forEach((t, k) => t.classList.toggle('sel', k === i));
+      const t = tiles[i]; if (t) { const want = t.offsetLeft - (stripEl.clientWidth - t.offsetWidth) / 2; try { stripEl.scrollTo({ left: want, behavior: dir ? 'smooth' : 'auto' }); } catch (e) { stripEl.scrollLeft = want; } }
+      $('.b-ok .lab', s).textContent = 'RIDE AS ' + (ch.name || 'RIDER').split(' ')[0].toUpperCase();
+      G.previewRide = save.picked ? G.ride : pf || G.ride; // the roster shows each rider on their favourite ride until you've chosen
+      if (prevCi !== ci || !playerRider || !playerRider.root.visible) setPreview(dir || 0); else setPreview(0);
     };
-    on(s, '.b-prev', () => { i = (i - 1 + PLAYER_IDX.length) % PLAYER_IDX.length; refresh(); });
-    on(s, '.b-next', () => { i = (i + 1) % PLAYER_IDX.length; refresh(); });
-    on(s, '.b-ok', () => { save.rider = G.charIdx; const pf = (CHARS[G.charIdx] || {}).pref; if (!save.picked && RIDES.includes(pf)) G.ride = pf; persist(); rideScreen(); });
-    refresh();
+    const go = d => { i = (i + d + list.length) % list.length; Sound.sfx.tick(); refresh(d); };
+    on(s, '.b-prev', () => go(-1), false);
+    on(s, '.b-next', () => go(1), false);
+    on(s, '.rs-tile', b => { const k = +b.dataset.k; if (k === i) return; const d = k > i ? 1 : -1; i = k; Sound.sfx.tick(); refresh(d); }, false);
+    on(s, '.b-back', () => (typeof back === 'function' ? back : save.picked ? modesScreen : titleScreen)());
+    on(s, '.b-ok', () => { save.rider = G.charIdx; const pf = (CHARS[G.charIdx] || {}).pref; if (!save.picked && RIDES.includes(pf)) G.ride = pf; persist(); Sound.sfx.spray(); rideScreen(); });
+    // stage: swipe to change rider, slow drag to spin the turntable
+    const stage = $('.rs-stage', s); let sx = 0, lx = 0, st = 0, pid = null;
+    stage.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; pid = e.pointerId; sx = lx = e.clientX; st = performance.now(); try { stage.setPointerCapture(pid); } catch (er) { } Sound.start(); });
+    stage.addEventListener('pointermove', e => { if (e.pointerId !== pid) return; Turntable.drag(e.clientX - lx); lx = e.clientX; });
+    const up = e => { if (e.pointerId !== pid) return; pid = null; const dx = e.clientX - sx, dt = performance.now() - st; if (Math.abs(dx) > 55 && dt < 420) go(dx < 0 ? 1 : -1); };
+    stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', () => { pid = null; });
+    refresh(0);
   }
   function rideScreen() {
-    G.state = 'select'; hideHud();
-    const s = show('ride', `<div class="cp-panel" style="max-width:300px;text-align:center;padding:6px 10px"><div class="cp-h" style="font-size:24px;margin:0">PICK YOUR RIDE</div></div>
+    G.state = 'select'; hideHud(); G.previewRide = null;
+    const s = show('ride', `${topBar('PICK YOUR', 'ride', { color: K.cyan, noBack: true })}
       <div class="cp-spacer"></div>
       <div class="cp-panel tilt"><div class="cp-stripe"></div>
         <div class="cp-row" style="margin-bottom:14px;gap:8px">
@@ -2270,8 +2701,9 @@ const UI = (() => {
           <div class="cp-card c-sled" data-k="sled">${ICON.sled}<div class="t">SLED</div><div class="d">Rocket in a straight line. Wide turns, small air.</div></div>
         </div>
         <div class="cp-row"><button class="cp-btn cream small b-back" style="flex:.4">${ICON.back}</button><button class="cp-btn green b-ok">LET'S RIDE</button></div></div>`);
-    const refresh = () => { s.querySelectorAll('.cp-card').forEach(c => c.classList.toggle('sel', c.dataset.k === G.ride)); setPreview(); };
-    on(s, '.cp-card', b => { G.ride = b.dataset.k; refresh(); });
+    s.classList.add('menu');
+    const refresh = (k) => { s.querySelectorAll('.cp-card').forEach(c => c.classList.toggle('sel', c.dataset.k === G.ride)); setPreview(k); };
+    on(s, '.cp-card', b => { if (G.ride === b.dataset.k) return; G.ride = b.dataset.k; refresh(1); }, false, () => Sound.sfx.tick());
     on(s, '.b-back', () => riderScreen());
     on(s, '.b-ok', () => { save.ride = G.ride; save.picked = true; persist(); modesScreen(); });
     refresh();
@@ -2279,33 +2711,38 @@ const UI = (() => {
   function modesScreen() {
     G.state = 'menu'; hideHud(); Events.abort(true); Ambient.hide(); cam.mode = 'fly'; if (playerRider) playerRider.root.visible = false;
     Music.play('menu');
-    const ch = CHARS[G.charIdx] || {};
+    const ch = CHARS[G.charIdx] || {}, col = riderCol(ch), ph = Portraits.get(G.charIdx);
     const pkEv = W.events.find(e => e.id === 'peak2base'); const pb = save.best.peak2base;
-    const s = show('modes', `<div class="cp-logo" style="margin-top:1vh;transform:rotate(-3deg)"><div class="w" style="font-size:min(14vw,62px)">${'PEAK TOUR'.split('').map((c, i) => `<span style="color:${['#fff', K.cyan, '#fff', K.yel, '#fff', K.red, '#fff', K.yel, '#fff'][i % 9]}">${c === ' ' ? '&nbsp;' : c}</span>`).join('')}</div></div>
+    const nEv = W.events.length, nMed = Tour.medals();
+    const s = show('modes', `<div class="md-head"><div class="cp-logo md-logo">${splat(K.red, 21, 190, 'left:50%;top:-22px;margin-left:-95px;opacity:.9')}<div class="w" style="font-size:min(15vw,64px)">${'PEAK'.split('').map((c, i) => `<span style="color:${['#fff', K.yel][i % 2]}">${c}</span>`).join('')}</div><div class="ribbon" style="font-size:22px;padding:4px 18px 0;letter-spacing:5px;margin-top:2px">TOUR</div></div>
+        <button class="cp-btn cream round cp-gear b-set" aria-label="Settings">${ICON.gear}</button></div>
       <div class="cp-spacer"></div>
-      <div class="cp-panel tilt"><div class="cp-stripe"></div><div class="cp-col">
-        <button class="cp-btn green b-free" style="flex-direction:column;gap:0;min-height:72px"><span style="font-size:28px">FREE RIDE</span><span class="sub">drop in anywhere on the mountain</span></button>
-        <button class="cp-btn b-tour" style="flex-direction:column;gap:0;min-height:72px"><span style="font-size:28px">THE TOUR</span><span class="sub">${Tour.medals()}/${W.events.length} medals · ${esc(Tour.rank())}</span></button>
-        <button class="cp-btn gold b-peak" style="flex-direction:column;gap:0;min-height:72px"><span style="font-size:28px">PEAK TO BASE</span><span class="sub">${pb ? 'best ' + fmtTime(pb) : 'one giant race, summit to the valley'}</span></button>
-        <div class="cp-row"><button class="cp-btn cream small b-rider" style="font-size:16px">${{ board: 'BOARD', ski: 'SKIS', sled: 'SLED' }[G.ride] || ''} · ${esc(ch.name || 'Rider')} · change</button><button class="cp-btn purple round cp-gear b-set" style="flex:0 0 46px" aria-label="Settings">${ICON.gear}</button></div>
-      </div></div>`);
+      <button class="md-rider b-rider" style="--rc:${col}"><span class="ph">${ph ? `<img alt="" src="${ph}">` : `<b class="M">${esc((ch.name || '?')[0])}</b>`}</span>
+        <span class="tx"><span class="k M">your rider</span><span class="n L">${esc((ch.name || 'Rider').toUpperCase())}</span><span class="r">${ICON[G.ride] ? ICON[G.ride].replace(/width="64" height="64"/, 'width="20" height="20"') : ''}${RIDE_LABEL[G.ride] || ''}</span></span><span class="ch M">change ›</span></button>
+      <div class="md-list">
+        <button class="md-btn b-free" style="--c:${K.green}"><span class="ix L">01</span><span class="tx"><b class="L">FREE RIDE</b><small>drop in anywhere on the mountain</small></span></button>
+        <button class="md-btn b-tour" style="--c:${K.red}"><span class="ix L">02</span><span class="tx"><b class="L">THE TOUR</b><small>${nMed}/${nEv} medals · ${esc(Tour.rank())}</small><i class="pg"><i style="width:${nEv ? Math.round(nMed / nEv * 100) : 0}%"></i></i></span></button>
+        <button class="md-btn b-peak" style="--c:${K.yel};--t:${K.ink}"><span class="ix L">03</span><span class="tx"><b class="L">PEAK TO BASE</b><small>${pb ? 'best ' + fmtTime(pb) : 'one giant race, summit to the valley'}</small></span></button>
+      </div>`);
+    s.classList.add('menu');
+    if (!ph) { Portraits.request([G.charIdx]); Portraits.wait('screen', (ci, url) => { if (ci === G.charIdx && url && s.classList.contains('show')) { const p = $('.md-rider .ph', s); if (p) p.innerHTML = `<img alt="" src="${url}">`; } }); }
     on(s, '.b-free', () => { G.mode = 'free'; openMap(false); });
     on(s, '.b-tour', () => tourScreen());
     on(s, '.b-peak', () => { G.mode = 'quick'; Game.startPeak(); });
-    on(s, '.b-rider', () => riderScreen());
+    on(s, '.b-rider', () => riderScreen(() => modesScreen()));
     on(s, '.b-set', () => settingsScreen(() => modesScreen()));
   }
   function tourScreen() {
     G.state = 'menu'; hideHud();
     const evs = W.events;
-    const s = show('tour', `<div class="cp-panel" style="padding:10px 12px"><div style="display:flex;align-items:center;gap:10px"><button class="cp-btn cream round b-back">${ICON.back}</button>
-      <div style="flex:1"><div class="cp-h" style="margin:0">THE TOUR</div><div class="cp-sub">${Tour.medals()}/${evs.length} medals · rank: <b>${esc(Tour.rank())}</b></div></div></div></div>
+    const s = show('tour', `${topBar('THE', 'tour', { sub: Tour.medals() + '/' + evs.length + ' medals · rank: ' + esc(Tour.rank()) })}
       <div class="cp-list">${evs.length ? evs.map((ev, i) => {
         const info = TYPE_INFO[ev.type], lock = Tour.locked(ev), m = save.medals[ev.id] | 0, d = W.districts.find(x => x.id === ev.district);
         const best = save.best[ev.id]; const bt = best == null ? '' : (ev.type === 'race' || ev.type === 'slalom') ? 'best ' + fmtTime(best) : 'best ' + Math.round(best).toLocaleString();
         return `<div class="cp-ev ${lock ? 'locked' : ''}" data-i="${i}"><div class="num">${i + 1}</div><div class="info"><span class="cp-tag" style="background:${info.color}">${info.label}</span>
           <div class="nm">${esc(ev.name || ev.id)}</div><div class="ds">${esc(d ? d.name : ev.district || '')}${bt ? ' · ' + bt : ''}</div></div><div>${lock ? ICON.lock : medalSVG(m, 34)}</div></div>`;
       }).join('') : '<div class="cp-panel">No events on this mountain yet.</div>'}</div>`);
+    s.classList.add('menu');
     on(s, '.b-back', () => modesScreen());
     on(s, '.cp-ev', b => { const ev = evs[+b.dataset.i]; if (Tour.locked(ev)) { Sound.sfx.back(); b.animate([{ transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], { duration: 200 }); return; } G.mode = 'tour'; Game.prepareRide(); Events.start(ev); });
   }
@@ -2314,8 +2751,7 @@ const UI = (() => {
     mapFromRide = fromRide; G.state = 'map'; hideHud();
     let sel = 0;
     if (fromRide) { let bd = 1e18; W.spawns.forEach((sp, i) => { const d = (sp.x - P.pos.x) ** 2 + (sp.z - P.pos.z) ** 2; if (d < bd) { bd = d; sel = i; } }); }
-    const s = show('map', `<div class="cp-panel notape" style="padding:8px 12px"><div style="display:flex;align-items:center;gap:10px"><button class="cp-btn cream round b-back">${ICON.back}</button>
-      <div style="flex:1"><div class="cp-h" style="margin:0;font-size:24px">GONDOLA MAP</div><div class="cp-sub" style="font-size:13px">tap a red pin to pick your drop-in</div></div></div></div>
+    const s = show('map', `${topBar('GONDOLA', 'drop in', { color: K.green, sub: 'tap a red pin to pick your spot' })}
       <div class="cp-spacer"></div><div class="cp-mapwrap"><canvas></canvas></div><div class="cp-spacer"></div>
       <div class="cp-panel tilt" style="padding:12px 12px 10px"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1;min-width:0"><div class="M sn" style="font-size:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div class="cp-sub sd" style="font-size:12px"></div></div>
       <button class="cp-btn green b-drop">DROP IN</button></div></div>`);
@@ -2334,6 +2770,7 @@ const UI = (() => {
     for (const ev of W.events) addPin(ev.start.x, ev.start.z, 'ev', '<div class="dot" style="background:' + TYPE_INFO[ev.type].color + '"></div>');
     const pins = W.spawns.map((sp, i) => { const pin = addPin(sp.x, sp.z, '', '<div class="dot"></div>'); pin.addEventListener('click', e => { e.stopPropagation(); Sound.sfx.click(); sel = i; refresh(); }); return pin; });
     if (fromRide) { const me = addPin(P.pos.x, P.pos.z, 'me', '<div class="dot"></div>'); me.style.transform = 'translate(-50%,-50%)'; }
+    s.classList.add('menu');
     const refresh = () => {
       pins.forEach((p, i) => p.classList.toggle('sel', i === sel)); const sp = W.spawns[sel]; const d = W.districtAt(sp.x, sp.z);
       const nEv = d ? W.events.filter(e => e.district === d.id).length : 0;
@@ -2427,7 +2864,7 @@ const UI = (() => {
       <div class="cp-res-medal">${medalSVG(medal, 78)}</div>
       <div class="cp-h c ink" style="background:none;font-size:40px;margin:0;color:${medal ? [0, C.ginger, C.cloud, C.gold][medal] : C.snowShadow}">${mname}</div>
       <div class="cp-h c" style="font-size:26px">${esc(title)}${r.newBest && medal ? ' <span class="cp-tag" style="background:' + C.green + ';vertical-align:middle">NEW!</span>' : ''}</div>
-      <div class="cp-rows">${lines.map(l => `<div class="${l[2] ? 'you' : ''}"><span>${esc(l[0])}</span><b>${esc(l[1])}</b></div>`).join('')}</div>
+      <div class="cp-rows">${lines.map(l => { const ph = l[3] != null ? Portraits.get(l[3]) : null; return `<div class="${l[2] ? 'you' : ''}"><span>${ph ? `<img class="rw-ph" alt="" src="${ph}">` : ''}${esc(l[0])}</span><b>${esc(l[1])}</b></div>`; }).join('')}</div>
       <div class="cp-col"><div class="cp-row"><button class="cp-btn gold b-retry">RETRY</button>${G.mode === 'tour' && nextOk ? '<button class="cp-btn green b-next">NEXT ' + ICON.next + '</button>' : ''}</div>
       <div class="cp-row"><button class="cp-btn teal small b-free" style="font-size:16px">KEEP RIDING</button><button class="cp-btn cream small b-menu">MENU</button></div></div></div>`);
     on(s, '.b-retry', () => Events.start(ev));
@@ -2473,10 +2910,11 @@ let peakEvent = null, lastDistrict = null, districtT = 0, promptT = 0;
 const Game = {
   prepareRide() {
     updateRideParams();
-    const key = G.ride + ':' + G.charIdx;
+    const kind = G.state === 'select' && G.previewRide ? G.previewRide : G.ride;
+    const key = kind + ':' + G.charIdx;
     if (!playerRider || playerRider._key !== key) {
       if (playerRider) scene.remove(playerRider.root);
-      playerRider = makeRiderSafe(G.ride, G.charIdx); playerRider._key = key; scene.add(playerRider.root);
+      playerRider = makeRiderSafe(kind, G.charIdx); playerRider._key = key; scene.add(playerRider.root);
     }
     playerRider.root.visible = true;
   },
@@ -2503,14 +2941,115 @@ const Game = {
     this.prepareRide(); Events.start(peakEvent);
   },
 };
-function setPreview() {
+function setPreview(kick) {
   Game.prepareRide();
-  const sp = W.spawns[0];
-  const x = sp.x, z = sp.z;
-  P.pos.set(x, W.height(x, z), z); P.vel.set(0, 0, 0); P.grounded = true; P.state = 'ride'; P.heading = sp.heading || 0; P.spin = P.flip = 0; P.yawVis = 0; clearSwitch(); P.grab = 0; P.airT = 0;
+  Turntable.place();
+  P.vel.set(0, 0, 0); P.grounded = true; P.state = 'ride'; P.spin = P.flip = 0; P.yawVis = 0; clearSwitch(); P.grab = 0; P.airT = 0; P.grind = null; P.wall = null;
   P.n.set(0, 1, 0); P.up.set(0, 1, 0);
-  cam.mode = 'preview'; cam.target.copy(P.pos); cam.target.y += 1.1;
+  cam.mode = 'turntable'; cam.target.copy(P.pos); cam.target.y += 1.0;
+  if (kick) Turntable.kick(kick);
 }
+// ---------------------------------------------------------------- v8 TURNTABLE (rider select stage) + PORTRAITS (roster stickers)
+const Turntable = {
+  spot: null, camYaw: 0, dist: 11, viewOff: 0.2, a: 0, vel: 0, pop: 1, t: 0, flourish: 0,
+  place() {
+    if (!this.spot) this.spot = this.findSpot();
+    const s = this.spot; P.pos.set(s.x, W.height(s.x, s.z), s.z); this.camYaw = s.camYaw;
+    if (P.heading == null || !isFinite(this.a)) this.a = 0;
+  },
+  findSpot() { // a flat, clear shoulder with the view falling away behind the rider (camera level with the rider, looking out)
+    let best = null, bs = -1e9;
+    for (let i = 0; i < 48; i++) {
+      const ang = i / 48 * TAU;
+      for (let rf = 0.08; rf < 0.95; rf += 0.08) {
+        const r = W.baseR * rf, x = W.center.x + Math.sin(ang) * r, z = W.center.z + Math.cos(ang) * r;
+        for (const yawOff of [PI, PI * 0.75, PI * 1.25]) { // camera roughly uphill of the rider
+          const cy = ang + yawOff, sx = Math.sin(cy), sz = Math.cos(cy);
+          const cx = x + sx * this.dist, cz = z + sz * this.dist, h0 = W.height(x, z);
+          let sc = -Math.abs(W.height(cx, cz) - h0) * 14; // camera level with the rider
+          for (const [ox, oz] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) sc -= Math.abs(W.height(x + ox, z + oz) - h0) * 10; // flat footing
+          if (sc < -60) continue;
+          sc -= W.near(x, z, 10).length * 15 + W.near(cx, cz, 5).length * 40;
+          for (let d = 8; d <= 120; d += 8) sc -= W.near(x - sx * d, z - sz * d, 4 + d * 0.05).length * (10 / (1 + d * 0.05));
+          for (const d of [15, 35, 70, 140]) sc -= Math.max(0, W.height(x - sx * d, z - sz * d) - (h0 - d * 0.12)) * 3; // the view falls away
+          for (const t of W.trails) { const [, dd] = nearestIdx(t.points, x, z); if (dd < 30) { sc -= 20; break; } }
+          if (sc > bs) { bs = sc; best = { x, z, camYaw: cy }; }
+        }
+      }
+    }
+    return best || { x: W.center.x, z: W.center.z + W.baseR * 0.3, camYaw: PI };
+  },
+  kick(dir) { this.vel = (dir || 1) * 15; this.pop = 0.55; Sound.sfx.whoosh(true); },
+  drag(dx) { this.a += dx * 0.012; this.vel = 0; },
+  update(dt) {
+    this.t += dt;
+    this.vel = damp(this.vel, 0, 3.2, dt); this.a += (0.55 + this.vel) * dt;
+    this.pop = damp(this.pop, 1, 9, dt);
+    P.heading = this.camYaw + PI + this.a; // 0 = facing the camera
+    P.pos.y = W.height(P.pos.x, P.pos.z);
+  },
+  visual() { // an idle with a little attitude, and a grab flourish every few seconds
+    if (!playerRider) return;
+    const s = this.pop + (1 - this.pop) * 0.6 * Math.sin(this.t * 30) * (1 - this.pop);
+    playerRider.root.scale.setScalar(clamp(s, 0.4, 1.2));
+    const ph = (this.t % 5.5) / 5.5, f = ph > 0.72 && ph < 0.92 ? Math.sin((ph - 0.72) / 0.2 * PI) : 0;
+    pose.crouch = 0.22 + 0.08 * Math.sin(this.t * 2.1) + f * 0.4; pose.lean = 0.25 * Math.sin(this.t * 0.9); pose.grab = f; pose.grabStyle = (Math.floor(this.t / 5.5) % 4);
+    pose.flail = 0; pose.tuck = 0; pose.pedal = 0; pose.wipe = 0; pose.t = this.t; pose.poleL = pose.poleR = RP.kind === 'ski' ? 0.15 * (1 + Math.sin(this.t * 1.7)) : 0;
+    try { playerRider.setPose(pose); } catch (e) { }
+  },
+};
+// little sticker headshots for the roster: each rider's head rendered once into a small canvas (one per frame, never blocking)
+const Portraits = {
+  urls: {}, queue: [], waiters: {}, scene: null, cam: null, rt: null, W: 112, H: 128, failed: false,
+  get(ci) { return this.urls[ci] || null; },
+  request(list) { for (const ci of list) if (!this.urls[ci] && !this.queue.includes(ci)) this.queue.push(ci); },
+  wait(key, fn) { this.waiters[key] = fn; }, // one listener per slot (the open screen), so nothing piles up
+  setup() {
+    this.scene = new THREE.Scene();
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8fa6d8, 0.95));
+    const d = new THREE.DirectionalLight(0xfff1dc, 0.8); d.position.set(0.6, 1, 1.4); this.scene.add(d);
+    this.cam = new THREE.PerspectiveCamera(24, this.W / this.H, 0.05, 20);
+    this.rt = new THREE.WebGLRenderTarget(this.W * 2, this.H * 2, { depthBuffer: true });
+  },
+  pump() {
+    if (!this.queue.length || this.failed || !renderer) return;
+    const ci = this.queue.shift();
+    try {
+      if (typeof ART.portrait === 'function') { // ART may draw its own (canvas or data URL)
+        const r = ART.portrait(ci, this.W * 2, this.H * 2);
+        const url = r && (typeof r === 'string' ? r : r.toDataURL ? r.toDataURL() : null);
+        if (url) { this.done(ci, url); return; }
+      }
+      if (!this.scene) this.setup();
+      const rd = makeRiderSafe('board', ci), root = rd.root; root.position.set(0, 0, 0); this.scene.add(root);
+      try { rd.setPose({ crouch: 0, lean: 0, grab: 0, grabStyle: 0, flail: 0, tuck: 0, pedal: 0, wipe: 0, t: 0.3, poleL: 0, poleR: 0 }); } catch (e) { }
+      root.updateMatrixWorld(true);
+      const hp = new V3(0, 1.62, 0);
+      if (rd.head && rd.head.getWorldPosition) { rd.head.getWorldPosition(hp); hp.y += 0.04; }
+      this.cam.position.set(hp.x + 0.42, hp.y + 0.12, hp.z + 1.75); this.cam.lookAt(hp.x, hp.y - 0.1, hp.z); this.cam.updateMatrixWorld();
+      const prevT = renderer.getRenderTarget(), pc = renderer.getClearColor(new THREE.Color()), pa = renderer.getClearAlpha();
+      renderer.setRenderTarget(this.rt); renderer.setClearColor(0x000000, 0); renderer.clear(true, true, true);
+      renderer.render(this.scene, this.cam);
+      const w = this.W * 2, h = this.H * 2, buf = new Uint8Array(w * h * 4);
+      renderer.readRenderTargetPixels(this.rt, 0, 0, w, h, buf);
+      renderer.setRenderTarget(prevT); renderer.setClearColor(pc, pa);
+      this.scene.remove(root);
+      root.traverse(o => { if (o.geometry && o.geometry.dispose && !o.geometry.userData.shared) { /* geometry is often shared by ART: leave it */ } });
+      // to a 2D canvas (flip Y), then a sticker treatment: white die-cut edge + ink outline
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d');
+      const id = x.createImageData(w, h); for (let y = 0; y < h; y++) id.data.set(buf.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+      const src = document.createElement('canvas'); src.width = w; src.height = h; src.getContext('2d').putImageData(id, 0, 0);
+      let any = false; for (let i = 3; i < buf.length; i += 64) if (buf[i] > 10) { any = true; break; }
+      if (!any) { this.done(ci, null); return; }
+      const tint = (col, rad) => { const t = document.createElement('canvas'); t.width = w; t.height = h; const tx = t.getContext('2d');
+        for (let k = 0; k < 16; k++) { const a = k / 16 * TAU; tx.drawImage(src, Math.cos(a) * rad, Math.sin(a) * rad); }
+        tx.globalCompositeOperation = 'source-in'; tx.fillStyle = col; tx.fillRect(0, 0, w, h); return t; };
+      x.drawImage(tint('#17121C', 9), 0, 0); x.drawImage(tint('#FFFFFF', 6), 0, 0); x.drawImage(src, 0, 0);
+      this.done(ci, cv.toDataURL('image/png'));
+    } catch (e) { console.warn('portrait failed', e); this.failed = true; }
+  },
+  done(ci, url) { this.urls[ci] = url || ''; for (const k in this.waiters) { try { this.waiters[k](ci, url); } catch (e) { } } },
+};
 
 // ---------------------------------------------------------------- MAIN LOOP
 function simulate(dt) {
@@ -2518,7 +3057,8 @@ function simulate(dt) {
   if (ctl.boost) tryBoost();
   refreshCandidates(); updateAssist();
   const n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
-  for (let i = 0; i < n; i++) { stepPlayer(h); if (!P.grind && P.state === 'ride') tryGrind(); }
+  for (let i = 0; i < n; i++) { stepPlayer(h); if (!P.grind && !P.wall && P.state === 'ride') tryGrind(); }
+  terrainWall(dt);
   if (Events.phase === 'run') for (const rv of Events.rivals) { rv.step(dt / 2, Events.playerS, true); rv.step(dt / 2, Events.playerS, true); }
   Ambient.step(dt);
   updatePickups(dt);
@@ -2562,15 +3102,16 @@ function tick(dt) {
   if (G.state !== 'ride' && G.state !== 'paused') { G.slowT = 0; G.slowEase = 0; }
   updateCamera(dt);
   Markers.update(); PickupVis.update(dt);
-  if (playerRider && playerRider.root.visible) updatePlayerVisual(dt);
+  if (G.state === 'select') Turntable.update(dt);
+  if (playerRider && playerRider.root.visible) { updatePlayerVisual(dt); if (G.state === 'select') Turntable.visual(dt); else if (playerRider.root.scale.x !== 1) playerRider.root.scale.setScalar(1); }
   for (const rv of Events.rivals) rv.visual(dt);
   Ambient.visual(dt);
   if (G.state === 'ride') UI.updateHud(dt);
   // audio
   const sp = P.vel.length(), ride = G.state === 'ride';
-  Sound.setRide(sp, P.carve, P.grounded, P.surface, !!P.grind, ride && P.state === 'ride', RP.kind);
+  Sound.setRide(sp, P.wall ? 0.8 : P.carve, P.grounded || !!P.wall, P.wall ? 5 : P.surface, !!P.grind, ride && P.state === 'ride', RP.kind);
   const inten = ride ? clamp((sp - 6) / 38, 0, 1) * 0.75 + (Events.cur ? 0.15 : 0) + (P.boostT > 0 ? 0.25 : 0) + (P.combo.mult > 2 ? 0.1 : 0) : 0;
-  Music.setIntensity(clamp(inten, 0, 1), dt); Music.setAir(ride && !P.grounded && !P.grind && P.state === 'ride' && P.airT > 0.3);
+  Music.setIntensity(clamp(inten, 0, 1), dt); Music.setAir(ride && !P.grounded && !P.grind && !P.wall && P.state === 'ride' && P.airT > 0.3);
   if (typeof MAPX.update === 'function') { try { MAPX.update(G.time, camera); } catch (e) { if (!tick._mw) { tick._mw = 1; console.warn('MAP.update failed: ' + (e && e.stack || e)); } } }
   if (typeof ART.update === 'function') { try { ART.update(dt, camera); } catch (e) { if (!tick._warned) { tick._warned = 1; console.warn('ART.update failed: ' + (e && e.stack || e)); } } }
 }
@@ -2585,6 +3126,7 @@ function frame(now) {
   let dt = lastT ? (now - lastT) / 1000 : 1 / 60; lastT = now;
   dt = clamp(dt, 0.001, 1 / 20);
   tick(dt); renderFrame(dt);
+  if (Portraits.queue.length && G.frame % 2 === 0) Portraits.pump();
 }
 function resize() {
   const w = window.innerWidth, h = window.innerHeight, pr = Math.min(1.5, window.devicePixelRatio || 1);
@@ -2666,6 +3208,7 @@ window.__game = {
   screen(name) { const f = { title: UI.titleScreen, rider: UI.riderScreen, ride: UI.rideScreen, modes: UI.modesScreen, tour: UI.tourScreen, map: () => UI.openMap(false), pause: UI.togglePause, settings: () => UI.settingsScreen(() => UI.modesScreen()), help: () => UI.helpScreen(() => UI.modesScreen()) }[name]; if (f) f(); },
   // v5: settings + simulated tilt for tests
   settings: SET, Settings, Tilt,
+  _dbg: { buildRails, buildWalls, buildTunnels, tunnelAt, launch, get railCand() { return railCand; } },
   setTilt(gammaDeg) { // number: turn tilt on (if needed) and feed that gamma; null: stop simulating
     if (gammaDeg == null) { Tilt.setSim(null); return null; }
     if (!Tilt.on) { SET.tilt = true; Tilt.setSim(gammaDeg); Tilt.enable(null, false); }

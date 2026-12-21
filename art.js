@@ -90,7 +90,7 @@ const MOON_DIR = new T.Vector3(-0.45, 0.62, 0.64).normalize();
 const LOOK = {
   day: {
     light: SUN_DIR, lit: [1.07, 1.04, 0.98], mid: [0.60, 0.70, 1.0], deep: [0.44, 0.50, 0.93], sky: [0.35, 0.55, 1.0], rim: '#E9F6FF',
-    fog: '#7BA9E8', fogSun: '#D4E6FF', fogLow: '#C4DDF6', glow: 0, night: 0,
+    fog: '#5E8EDD', fogSun: '#D6E2FA', fogLow: '#C4DDF6', glow: 0, night: 0,
     skyTop: '#0D3FAE', skyMid: '#2B7BE0', skyHor: '#B4DAFF', skyLow: '#B9D6F4', sunCol: '#FFFBEA', sunGlow: '#FFE4A8',
     back: '#FFFFFF', cloud: '#FFFFFF', snowfall: [1, 1, 1], ink: '#221A33'
   },
@@ -119,6 +119,9 @@ const shared = {
   uFogStart: { value: 60 }, uFogDen: { value: 1 / 1500 }, uFogMax: { value: 0.8 }, uFogH: { value: 1 / 700 },
   uShadow: { value: null }, uShadowM: { value: new T.Matrix4() }, uShadowOn: { value: 0 }, uShadowTex: { value: new T.Vector2(1 / 1024, 1 / 1024) },
 };
+// blend colour normally but leave the destination alpha (the post pass reads it as the surface class) untouched
+function keepAlpha(m) { m.blending = T.CustomBlending; m.blendEquation = T.AddEquation; m.blendSrc = T.SrcAlphaFactor; m.blendDst = T.OneMinusSrcAlphaFactor;
+  m.blendEquationAlpha = T.AddEquation; m.blendSrcAlpha = T.ZeroFactor; m.blendDstAlpha = T.OneFactor; return m; }
 function uni(extra) { const u = {}; for (const k in shared) u[k] = shared[k]; return Object.assign(u, extra || {}); }
 
 const GLSL_COMMON = `
@@ -168,11 +171,13 @@ vec3 aerial(vec3 c, float amt) {
   float d = max(vDepth - uFogStart, 0.0);
   float f = 1.0 - exp(-d * uFogDen);
   float hk = exp(-max(vW.y, 0.0) * uFogH);
-  f = min(f * (0.55 + 0.7 * hk), uFogMax);
+  f = min(f * (0.72 + 0.5 * hk), uFogMax);
   vec3 V = normalize(vW - uCamPos);
   float sa = pow(max(dot(V, uSunDir), 0.0), 5.0);
-  vec3 fc = mix(uFogCol, uFogSun, sa * 0.45);
-  return mix(c, fc, f * amt);
+  vec3 fc = mix(uFogCol, uFogSun, sa * 0.4);
+  // v8: aerial perspective keeps a little of the light / shade form (far ridges stay readable, blue, not milky)
+  vec3 tgt = fc * (0.62 + 0.5 * clamp(lum(c), 0.0, 1.2));
+  return mix(c, mix(fc, tgt, 0.75 - 0.5 * uNight), f * amt);
 }`;
 
 const VS_PROP = `
@@ -262,7 +267,7 @@ void main() {
   float tw = 0.9 + 0.1 * sin(uTime * (2.0 + h * 5.0) + h * 40.0);
   vec3 hot = (base * 1.25 + vec3(0.18)) * tw;
   vec3 c = mix(day, hot, uGlow);
-  gl_FragColor = vec4(aerial(c, 1.0 - 0.55 * uGlow), 0.65);
+  gl_FragColor = vec4(aerial(c, 1.0 - 0.55 * uGlow), 0.78);
 }`;
 
 /* Terrain: vertex colour from ART.surfaceColor + per-surface pattern from the `surface` attribute. */
@@ -303,7 +308,10 @@ void main() {
   float hasFall = smoothstep(0.03, 0.12, slopeL);
   // 0 snow: soft drifts + wind-blown streaks
   float rip = smoothstep(0.58, 0.85, texture2D(uNoise, p * vec2(0.031, 0.047) + nBig * 0.4).b);
-  float snowPat = (nMed - 0.5) * 0.03 - smoothstep(0.62, 0.82, nBig) * 0.035 - rip * 0.03 * near;
+  // v8: wind-sculpted sastrugi (long cobalt streaks across the slope) read at mid range, finer ripples up close
+  vec2 wq = vec2(p.x * 0.8 + p.y * 0.6, -p.x * 0.6 + p.y * 0.8);
+  float sas = smoothstep(0.6, 0.85, texture2D(uNoise, wq * vec2(0.012, 0.075) + nBig * 0.3).g) * (1.0 - smoothstep(150.0, 600.0, vDepth));
+  float snowPat = (nMed - 0.5) * 0.04 - smoothstep(0.62, 0.82, nBig) * 0.04 - rip * 0.05 * near - sas * 0.07;
   // 1 powder: pillow lumps, brighter
   float pil = smoothstep(0.52, 0.72, texture2D(uNoise, p * 0.11).r);
   float powderPat = (pil * 0.04 - (1.0 - pil) * 0.03) * mid + (nFine2 - 0.5) * 0.02 * near;
@@ -336,9 +344,13 @@ void main() {
   vec3 V = normalize(uCamPos - vW);
   // sun-warm sheen on lit snow faces that point at the sun, cool sky reflection on flats
   float sunFace = pow(max(dot(n, normalize(uSunDir + V)), 0.0), 6.0);
-  c += snowy * litK * sunFace * vec3(0.06, 0.04, 0.0) * (1.0 - uNight);
+  c += snowy * litK * sunFace * vec3(0.07, 0.045, 0.0) * (1.0 - uNight);
+  // grazing views pick up the blue sky (snow fresnel), strongest in the shade
+  float fres = pow(1.0 - max(dot(n, V), 0.0), 3.0);
+  c = mix(c, c * vec3(0.8, 0.9, 1.1), fres * snowy * (0.45 - 0.2 * litK) * (1.0 - uNight));
   // ice: glossy streak toward the light
-  c += vS1.z * pow(max(dot(reflect(-V, n), uSunDir), 0.0), 18.0) * 0.45 * (0.4 + 0.6 * litK);
+  float glint = pow(max(dot(reflect(-V, n), uSunDir), 0.0), 18.0) * (0.4 + 0.6 * litK);
+  c += vS1.z * glint * 0.45;
   // glitter: tiny sparkles that twinkle as the camera moves
   vec2 gp = p * 2.2;
   vec2 cell = floor(gp);
@@ -348,8 +360,26 @@ void main() {
   float rad = 0.06 + vDepth * 0.0035;
   float tw = 0.5 + 0.5 * sin(uTime * 5.0 + h * 60.0 + dot(V, vec3(17.0, 9.0, 13.0)));
   float spk = step(0.93, h) * (1.0 - smoothstep(rad * 0.4, rad, dd)) * tw * (1.0 - smoothstep(14.0, 80.0, vDepth));
-  c = mix(c, vec3(1.25, 1.22, 1.15) * mix(vec3(1.0), uLit, uNight), spk * snowy * (0.35 + 0.65 * litK));
-  gl_FragColor = vec4(aerial(c, 1.0), 0.3);
+  // v8: far ranges become crisp graphic 3-tone peaks (sunlit white, cobalt shade, deep blue rock) before the aerial haze
+  float farK = smoothstep(1400.0, 4500.0, vDepth) * (1.0 - uNight * 0.5);
+  if (farK > 0.0) {
+    float fx = dot(n, uSunDir) + (nBig - 0.5) * 0.2;
+    vec3 fcol = mix(vec3(0.36, 0.44, 0.86), vec3(0.52, 0.62, 0.95), smoothstep(-0.3, -0.22, fx));
+    fcol = mix(fcol, vec3(1.02, 1.0, 0.97), smoothstep(0.02, 0.1, fx));
+    float rk = smoothstep(0.82, 0.62, n.y + (nMed - 0.5) * 0.25);
+    fcol = mix(fcol, fcol * vec3(0.5, 0.52, 0.7), rk * 0.8);
+    // painted valley forests below a ragged treeline (dark teal-green patches, sun-side lighter)
+    float tl = 520.0 + (nBig - 0.5) * 380.0;
+    float nF = texture2D(uNoise, p * 0.0021).g * 0.85 + texture2D(uNoise, p * 0.0085).r * 0.15;
+    float fo = smoothstep(tl + 30.0, tl - 30.0, vW.y) * smoothstep(0.44, 0.6, nF + clamp((tl - vW.y) / 900.0, 0.0, 0.25)) * smoothstep(0.6, 0.8, n.y);
+    vec3 fcF = mix(vec3(0.16, 0.28, 0.40), vec3(0.28, 0.44, 0.50), smoothstep(-0.1, 0.2, fx));
+    fcol = mix(fcol, fcF, fo * 0.55);
+    fcol *= mix(vec3(1.0), uLit, uNight);
+    c = mix(c, fcol * mix(vec3(1.0), vec3(lum(base)), 0.3), farK * 0.85);
+  }
+  float spA = spk * snowy * (0.35 + 0.65 * litK);
+  c = mix(c, vec3(1.25, 1.22, 1.15) * mix(vec3(1.0), uLit, uNight), spA);
+  gl_FragColor = vec4(aerial(c, 1.0), 0.3 + 0.08 * step(0.25, spA + vS1.z * glint));
 }`;
 
 /* Normal + linear depth pass (override material). xy = view normal, zw = log depth packed in 16 bits */
@@ -424,8 +454,9 @@ function toon(c, o) {
 /* ------------------------------------------------------------------ post pipeline: outlines + grade + speed lines */
 const VS_QUAD = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const FS_POST = `
-uniform sampler2D tColor, tData, uNoise;
-uniform vec2 uTexel; uniform float uLogFar, uSeed, uThick, uSpeed, uTime, uAspect, uPR, uHasData, uPost, uNight, uFar;
+uniform sampler2D tColor, tData, uNoise, tBloom;
+uniform vec2 uTexel, uSunUV; uniform float uBloomK, uSunK, uGrade, uCA;
+uniform vec2 uTexelIn; uniform float uLogFar, uSeed, uThick, uSpeed, uTime, uAspect, uPR, uHasData, uPost, uNight, uFar;
 uniform vec3 uInk, uFogCol;
 varying vec2 vUv;
 float W(vec4 d) { float e = d.z + d.w / 255.0; return 1.0 / max(exp2(e * uLogFar) - 1.0, 0.05); }
@@ -443,6 +474,7 @@ float pairEdge(vec2 o, float wc, float dTh, float nTh) {
 void main() {
   vec4 cc = texture2D(tColor, vUv);
   vec3 c = cc.rgb;
+  if (uCA > 0.01) { vec2 cd = (vUv - 0.5) * uCA * 0.012 * smoothstep(0.15, 0.6, length(vUv - 0.5)); c.r = texture2D(tColor, vUv + cd).r; c.b = texture2D(tColor, vUv - cd).b; }
   vec2 fc = gl_FragCoord.xy / uPR;
   if (uHasData > 0.5) {
     vec4 jn = texture2D(uNoise, vUv * vec2(9.0, 19.0) + vec2(uSeed, uSeed * 1.37));
@@ -472,13 +504,48 @@ void main() {
     ink = mix(ink, mix(uInk, uFogCol, 0.6), far);
     c = mix(c, ink, e * mix(1.0, 0.7, isTer) * (1.0 - 0.75 * far));
   }
-  // grade: a touch of contrast + saturation (punchy arcade look)
+  // v8 bloom: soft glow from the sun, sparkles, ice glints and (at night) every lamp / window / halo
+  if (uBloomK > 0.0) { vec3 bl = texture2D(tBloom, vUv).rgb; c += bl * uBloomK; }
+  // v8 sun flare: warm veil, starburst, anamorphic streak and a chain of soft ghosts (only when the sun is unoccluded)
+  if (uSunK > 0.01) {
+    float occ = 1.0;
+    if (uHasData > 0.5) {
+      occ = 0.0;
+      for (int i = 0; i < 5; i++) { vec2 o = vec2(i == 1 ? 1.0 : i == 2 ? -1.0 : 0.0, i == 3 ? 1.0 : i == 4 ? -1.0 : 0.0) * 0.012;
+        vec4 d = texture2D(tData, clamp(uSunUV + o, 0.001, 0.999)); occ += step(uFar * 0.9, 1.0 / W(d)) * 0.2; }
+    }
+    float k = uSunK * occ;
+    if (k > 0.01) {
+      vec2 asp = vec2(uAspect, 1.0);
+      vec2 d = (vUv - uSunUV) * asp; float r = length(d);
+      vec3 warm = vec3(1.0, 0.86, 0.6);
+      float a = atan(d.y, d.x);
+      float rays = pow(abs(cos(a * 7.0 + 0.4)), 30.0) + 0.6 * pow(abs(cos(a * 11.0 + 1.7)), 50.0);
+      c += warm * (exp(-r * 7.0) * 0.26 + exp(-r * 2.2) * 0.06 + rays * exp(-r * 6.0) * 0.16) * k;
+      c += vec3(0.85, 0.9, 1.0) * exp(-abs(d.y) * 160.0) * exp(-abs(d.x) * 2.4) * 0.22 * k;
+      vec2 axis = (vec2(0.5) - uSunUV);
+      for (int i = 0; i < 4; i++) {
+        float f = i == 0 ? 0.55 : i == 1 ? 1.15 : i == 2 ? 1.45 : 1.85;
+        float rad = i == 0 ? 0.05 : i == 1 ? 0.03 : i == 2 ? 0.09 : 0.045;
+        vec3 gc = i == 0 ? vec3(0.4, 0.9, 0.8) : i == 1 ? vec3(1.0, 0.75, 0.3) : i == 2 ? vec3(0.55, 0.45, 1.0) : vec3(1.0, 0.5, 0.6);
+        vec2 gp = uSunUV + axis * f * 2.0;
+        float gd = length((vUv - gp) * asp) / rad;
+        float ring = smoothstep(1.0, 0.85, gd) * (0.55 + 0.45 * smoothstep(0.4, 0.95, gd));
+        c += gc * ring * 0.05 * k;
+      }
+    }
+  }
+  // grade: filmic S-curve, saturation, golden highlights + cool cobalt shadows (SSX-era arcade punch)
   if (uPost > 0.5) {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
-    c = mix(vec3(l), c, 1.12);
-    c = (c - 0.5) * 1.06 + 0.5;
-    float pg = texture2D(uNoise, fc / 256.0).b;
-    c *= 0.99 + 0.02 * pg;
+    c = mix(vec3(l), c, 1.16);
+    c = mix(c, c * c * (3.0 - 2.0 * c), 0.22 * uGrade);
+    l = dot(clamp(c, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
+    vec3 hiT = mix(vec3(0.035, 0.018, -0.03), vec3(-0.01, 0.0, 0.03), uNight);
+    vec3 loT = mix(vec3(-0.025, -0.005, 0.045), vec3(-0.02, -0.01, 0.05), uNight);
+    c += (hiT * smoothstep(0.55, 1.0, l) + loT * (1.0 - smoothstep(0.05, 0.55, l))) * uGrade;
+    float pg = texture2D(uNoise, fc / 256.0 + vec2(uSeed * 0.31, uSeed * 0.17)).b;
+    c *= 0.985 + 0.03 * pg;
   }
   // speed lines: clean tapered white streaks from the edges, re-drawn 12x per second
   if (uSpeed > 0.01) {
@@ -494,16 +561,47 @@ void main() {
     c = mix(c, mix(vec3(1.0), vec3(0.75, 0.85, 1.0), uNight), on * 0.75 * min(1.0, uSpeed * 1.4));
   }
   vec2 v = (vUv - 0.5) * vec2(1.0, 0.8);
-  float vg = smoothstep(0.38, 0.8, length(v));
-  c = mix(c, c * vec3(0.82, 0.86, 1.0), vg * (0.35 + 0.25 * uNight));
+  float vg = smoothstep(0.34, 0.82, length(v));
+  c = mix(c, c * vec3(0.74, 0.8, 0.98), vg * (0.42 + 0.25 * uNight + 0.25 * uSpeed));
   gl_FragColor = vec4(c, 1.0);
 }`;
 
+/* v8 bloom: bright-pass at 1/4 res keyed on the surface class in the colour alpha, then a separable blur */
+const FS_BRIGHT = `
+uniform sampler2D tColor; uniform vec2 uTexelIn; uniform float uNight;
+varying vec2 vUv;
+vec3 tap(vec2 uv) {
+  vec4 c = texture2D(tColor, uv);
+  float a = c.a, l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+  float w = 0.0, th = 0.9;
+  if (a < 0.06) { w = 1.0; th = mix(0.9, 0.55, uNight); }                   // sky: sun / moon / bright cloud tops
+  else if (a < 0.2) { w = 0.0; }                                               // particles
+  else if (a < 0.34) { w = 0.0; }                                              // terrain
+  else if (a < 0.45) { w = 1.0; th = 0.78; }                                   // snow sparkle / ice glint / sparks
+  else if (a < 0.72) { w = 0.25 * uNight; th = 0.7; }                         // props
+  else if (a < 0.85) { w = uNight; th = 0.42; }                                // glow surfaces (lit only at night)
+  else { w = uNight * 0.6; th = 0.62; }                                        // riders / additive halos
+  return c.rgb * w * smoothstep(th, th + 0.25, l);
+}
+void main() {
+  vec2 o = uTexelIn;
+  vec3 c = tap(vUv + vec2(-o.x, -o.y)) + tap(vUv + vec2(o.x, -o.y)) + tap(vUv + vec2(-o.x, o.y)) + tap(vUv + vec2(o.x, o.y));
+  gl_FragColor = vec4(c * 0.25, 1.0);
+}`;
+const FS_BLUR = `
+uniform sampler2D tSrc; uniform vec2 uDir;
+varying vec2 vUv;
+void main() {
+  vec3 c = texture2D(tSrc, vUv).rgb * 0.227;
+  c += (texture2D(tSrc, vUv + uDir * 1.385).rgb + texture2D(tSrc, vUv - uDir * 1.385).rgb) * 0.316;
+  c += (texture2D(tSrc, vUv + uDir * 3.231).rgb + texture2D(tSrc, vUv - uDir * 3.231).rgb) * 0.070;
+  gl_FragColor = vec4(c, 1.0);
+}`;
 const st = {
   renderer: null, scene: null, camera: null, rtColor: null, rtData: null, rtShadow: null, postScene: null, postCam: null, postMat: null,
   w: 1, h: 1, pr: 1, time: 0, dt: 0, boilT: 0, speed: 0, speedTarget: 0, sky: null, clouds: [], backs: [], hemi: null, sun: null,
   particles: null, snow: null, trails: null, halos: null, pools: null, animated: [], quality: 'high', hasData: true, shadows: true, inited: false,
-  night: false, lights: [], shadowCam: null, focus: null, focusSet: 0, terrainMeshes: [], terrainScanT: 99, fogNear: 450, fogFar: 9000
+  night: false, lights: [], stats: { calls: 0, tris: 0 }, shadowCam: null, focus: null, focusSet: 0, terrainMeshes: [], terrainScanT: 99, fogNear: 450, fogFar: 9000
 };
 
 function makeRT(w, h, msaa) {
@@ -536,9 +634,17 @@ function initPost() {
     },
     vertexShader: VS_QUAD, fragmentShader: FS_POST, depthTest: false, depthWrite: false
   });
+  const pu = st.postMat.uniforms;
+  st.rtBloomA = new T.WebGLRenderTarget(2, 2, { minFilter: T.LinearFilter, magFilter: T.LinearFilter, format: T.RGBAFormat, depthBuffer: false, stencilBuffer: false });
+  st.rtBloomB = st.rtBloomA.clone(); st.rtBloomA.texture.generateMipmaps = st.rtBloomB.texture.generateMipmaps = false;
+  pu.tBloom = { value: st.rtBloomB.texture }; pu.uBloomK = { value: 0 }; pu.uSunUV = { value: new T.Vector2(-9, -9) }; pu.uSunK = { value: 0 };
+  pu.uGrade = { value: 1 }; pu.uCA = { value: 0 }; pu.uTexelIn = { value: new T.Vector2() };
+  st.brightMat = new T.ShaderMaterial({ uniforms: { tColor: { value: st.rtColor.texture }, uTexelIn: { value: new T.Vector2() }, uNight: shared.uNight },
+    vertexShader: VS_QUAD, fragmentShader: FS_BRIGHT, depthTest: false, depthWrite: false });
+  st.blurMat = new T.ShaderMaterial({ uniforms: { tSrc: { value: null }, uDir: { value: new T.Vector2() } }, vertexShader: VS_QUAD, fragmentShader: FS_BLUR, depthTest: false, depthWrite: false });
   st.postScene = new T.Scene();
   const q = new T.Mesh(new T.PlaneGeometry(2, 2), st.postMat); q.frustumCulled = false;
-  st.postScene.add(q);
+  st.postScene.add(q); st.postQuad = q;
   st.postCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 }
 
@@ -548,6 +654,9 @@ function syncSize() {
   if (w !== st.w || h !== st.h) {
     st.w = w; st.h = h;
     st.rtColor.setSize(w, h); st.rtData.setSize(w, h);
+    const bw = Math.max(2, w >> 2), bh = Math.max(2, h >> 2);
+    st.rtBloomA.setSize(bw, bh); st.rtBloomB.setSize(bw, bh);
+    st.brightMat.uniforms.uTexelIn.value.set(1 / w, 1 / h);
     st.postMat.uniforms.uTexel.value.set(1 / w, 1 / h);
     st.postMat.uniforms.uAspect.value = w / h;
   }
@@ -556,7 +665,7 @@ function syncSize() {
   const sc = h * 0.5 / Math.tan(((st.camera && st.camera.fov) || 60) * Math.PI / 360);
   for (const o of [st.particles, st.snow]) if (o) o.material.uniforms.uScale.value = sc;
 }
-const _v2 = new T.Vector2();
+const _v2 = new T.Vector2(), _sunW = new T.Vector3(), _sunC = new T.Vector3();
 const _clear = new T.Color();
 
 /* --- real shadow map around the focus point (rider), props + riders cast, terrain + props receive */
@@ -623,6 +732,7 @@ function render(dt) {
   cam.layers.mask = mask | 2;
   r.setClearColor(shared.uFogCol.value, 0);
   r.setRenderTarget(st.rtColor); r.clear(); r.render(scene, cam);
+  st.stats.calls = r.info.render.calls; st.stats.tris = r.info.render.triangles;
   // 2) normal + depth pass (layer 0 only)
   if (st.hasData) {
     cam.layers.mask = mask & ~2;
@@ -633,6 +743,32 @@ function render(dt) {
     scene.overrideMaterial = null; scene.background = bg;
   }
   cam.layers.mask = mask;
+  // 2b) bloom (medium / high)
+  const bloomOn = st.quality !== 'low';
+  if (bloomOn) {
+    const q = st.postQuad;
+    q.material = st.brightMat; r.setRenderTarget(st.rtBloomA); r.render(st.postScene, st.postCam);
+    const bu = st.blurMat.uniforms; q.material = st.blurMat;
+    const bw = st.rtBloomA.width, bh = st.rtBloomA.height, spread = st.night ? 1.6 : 1.25;
+    bu.tSrc.value = st.rtBloomA.texture; bu.uDir.value.set(spread / bw, 0); r.setRenderTarget(st.rtBloomB); r.render(st.postScene, st.postCam);
+    bu.tSrc.value = st.rtBloomB.texture; bu.uDir.value.set(0, spread / bh); r.setRenderTarget(st.rtBloomA); r.render(st.postScene, st.postCam);
+    bu.tSrc.value = st.rtBloomA.texture; bu.uDir.value.set(spread * 2.2 / bw, 0); r.setRenderTarget(st.rtBloomB); r.render(st.postScene, st.postCam);
+    bu.tSrc.value = st.rtBloomB.texture; bu.uDir.value.set(0, spread * 2.2 / bh); r.setRenderTarget(st.rtBloomA); r.render(st.postScene, st.postCam);
+    q.material = st.postMat; pu.tBloom.value = st.rtBloomA.texture;
+  }
+  pu.uBloomK.value = bloomOn ? (st.night ? 0.85 : 0.7) : 0;
+  // sun position for the flare (day only)
+  _sunW.copy(shared.uSunDir.value);
+  cam.getWorldDirection(_sunC);
+  const facing = _sunW.dot(_sunC);
+  if (!st.night && facing > 0.05 && st.quality !== 'low') {
+    _sunW.multiplyScalar(1000).add(shared.uCamPos.value).project(cam);
+    const sx = _sunW.x * 0.5 + 0.5, sy = _sunW.y * 0.5 + 0.5;
+    pu.uSunUV.value.set(sx, sy);
+    const out = Math.max(Math.max(-sx, sx - 1), Math.max(-sy, sy - 1));
+    pu.uSunK.value = Math.max(0, 1 - Math.max(0, out) * 4) * Math.min(1, (facing - 0.05) * 4);
+  } else pu.uSunK.value = 0;
+  pu.uCA.value = st.speed;
   // 3) composite
   pu.uHasData.value = st.hasData ? 1 : 0;
   r.setRenderTarget(oldTarget && oldTarget !== st.rtColor ? oldTarget : null);
@@ -687,10 +823,20 @@ void main() {
     float band = texture2D(uNoise, vec2(az * 0.25 + uTime * 0.004, 0.2)).r;
     float ay = 0.22 + 0.12 * band;
     float au = smoothstep(0.12, 0.0, abs(e - ay)) * smoothstep(0.35, 0.65, texture2D(uNoise, vec2(az * 0.9 - uTime * 0.01, e * 2.0)).g);
-    c += vec3(0.10, 0.55, 0.45) * au * 0.35 + vec3(0.25, 0.1, 0.5) * au * 0.12 * smoothstep(ay, ay + 0.1, e);
+    au *= smoothstep(0.3, 0.6, texture2D(uNoise, vec2(az * 0.15 + uTime * 0.003, 0.7)).r);
+    c += vec3(0.10, 0.55, 0.45) * au * 0.28 + vec3(0.25, 0.1, 0.5) * au * 0.1 * smoothstep(ay, ay + 0.1, e);
   } else {
+    // golden haze around the sun near the horizon, cooler and deeper away from it
+    float sunSide = pow(s, 3.0);
+    c = mix(c, vec3(1.0, 0.9, 0.72), sunSide * (1.0 - smoothstep(-0.02, 0.4, e)) * 0.45);
+    c *= mix(vec3(0.9, 0.94, 1.0), vec3(1.0), 0.6 + 0.4 * sunSide);
+    // high cirrus streaks
+    float ci = texture2D(uNoise, vec2(az * 0.35 + uTime * 0.0008, e * 2.2 + az * 0.15)).r;
+    float ci2 = texture2D(uNoise, vec2(az * 0.6 - e * 0.8, e * 26.0 + az * 2.0)).g;
+    float cir = smoothstep(0.55, 0.8, ci) * smoothstep(0.45, 0.8, ci2) * smoothstep(0.1, 0.3, e) * (1.0 - smoothstep(0.5, 0.8, e));
+    c = mix(c, mix(vec3(0.9, 0.94, 1.0), vec3(1.0, 0.95, 0.86), sunSide), cir * 0.4);
     c = mix(c, cSun, disc);
-    c += cGlow * smoothstep(0.9975, 0.9990, s) * 0.25;
+    c += cGlow * (smoothstep(0.9975, 0.9990, s) * 0.35 + pow(s, 400.0) * 0.6);
   }
   float g2 = texture2D(uNoise, vec2(az * 3.0, d.y * 3.0)).b;
   c *= 0.99 + 0.02 * g2;
@@ -779,34 +925,40 @@ function mountainTex(seed, L) {
   }, { repeat: true });
 }
 
+/* v8 painted cumulus: soft-edged puffs, sun-lit cream tops, cool lavender-blue bellies, a flat-ish base.
+   Drawn as many overlapping radial blobs in three tone passes (shadow, mid, light) so it reads volumetric. */
 function cloudTex(seed) {
   return canvasTex(512, 256, (ctx, W, H) => {
     const r = rng(seed);
     const blobs = [];
-    const n = 5 + (r() * 4 | 0);
+    const n = 7 + (r() * 5 | 0), baseY = H * 0.78;
     for (let i = 0; i < n; i++) {
-      const u = (i + 0.5) / n; const rr = (0.15 + r() * 0.12 + Math.sin(u * Math.PI) * 0.17) * H;
-      blobs.push([W * (0.12 + u * 0.76), H * 0.70 - rr * 0.55 - r() * 12, rr]);
+      const u = (i + 0.5) / n, hump = Math.sin(u * Math.PI);
+      const rr = (0.1 + r() * 0.08 + hump * 0.2) * H;
+      blobs.push([W * (0.1 + u * 0.8) + (r() - 0.5) * 20, baseY - rr * (0.35 + 0.5 * hump) - r() * 10, rr]);
     }
-    const path = () => { ctx.beginPath(); for (const b of blobs) { ctx.moveTo(b[0] + b[2], b[1]); ctx.arc(b[0], b[1], b[2], 0, Math.PI * 2); } ctx.rect(W * 0.1, H * 0.6, W * 0.8, H * 0.14); };
-    ctx.fillStyle = 'rgba(30,40,90,0.55)';
-    for (const b of blobs) { ctx.beginPath(); ctx.arc(b[0], b[1], b[2] + 3, 0, Math.PI * 2); ctx.fill(); }
-    ctx.fillRect(W * 0.1 - 3, H * 0.6 - 3, W * 0.8 + 6, H * 0.14 + 6);
-    ctx.fillStyle = PAL.cloudShade; path(); ctx.fill();
-    ctx.save(); path(); ctx.clip();
-    ctx.fillStyle = '#DDE6FB';
-    ctx.beginPath(); for (const b of blobs) { ctx.moveTo(b[0] + b[2] * 0.95, b[1] - b[2] * 0.12); ctx.arc(b[0] - b[2] * 0.03, b[1] - b[2] * 0.12, b[2] * 0.95, 0, Math.PI * 2); } ctx.fill();
-    ctx.fillStyle = PAL.cloud;
-    ctx.beginPath(); for (const b of blobs) { ctx.moveTo(b[0] + b[2] * 0.86, b[1] - b[2] * 0.26); ctx.arc(b[0] - b[2] * 0.1, b[1] - b[2] * 0.26, b[2] * 0.86, 0, Math.PI * 2); } ctx.fill();
+    for (let i = 0; i < 4; i++) { const u = 0.3 + r() * 0.4; blobs.push([W * u, baseY - H * (0.35 + r() * 0.15), H * (0.12 + r() * 0.08)]); }
+    ctx.clearRect(0, 0, W, H);
+    const soft = (x, y, rad, c0, a0, edge) => { const g = ctx.createRadialGradient(x, y, rad * edge, x, y, rad); g.addColorStop(0, `rgba(${c0},${a0})`); g.addColorStop(1, `rgba(${c0},0)`); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, rad, 0, TAU); ctx.fill(); };
+    // flat base clip so the underside is level
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, baseY + 6); ctx.clip();
+    for (const b of blobs) soft(b[0], b[1] + b[2] * 0.12, b[2] * 1.08, '150,166,214', 0.95, 0.62);     // belly / shade
+    for (const b of blobs) soft(b[0] - b[2] * 0.08, b[1] - b[2] * 0.08, b[2] * 0.94, '214,224,246', 0.95, 0.55); // mid
+    for (const b of blobs) soft(b[0] - b[2] * 0.2, b[1] - b[2] * 0.26, b[2] * 0.74, '255,251,240', 1.0, 0.45);  // sun-lit tops
     ctx.restore();
+    // soft bottom fade
+    ctx.globalCompositeOperation = 'destination-out';
+    const g = ctx.createLinearGradient(0, baseY - 10, 0, baseY + 8); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.fillStyle = g; ctx.fillRect(0, baseY - 10, W, H - baseY + 10);
+    ctx.globalCompositeOperation = 'source-over';
   });
 }
-
 const BACK_LAYERS = [
   // radius (unit sky), height, base (texture frac), virtual distance m, base altitude m, peaks, rough, colours
-  { R: 0.975, h: 0.30, D: 9000, alt: -150, peaks: 7, rough: 0.012, base: 0.55, lit: '#F3F7FF', shade: '#A9BCEB', snowShade: '#C9D6F6', rock: '#93A6DA', forest: '#AFC4EE', haze: '#B9D6F4', ink: 'rgba(70,90,160,0.5)' },
-  { R: 0.93, h: 0.26, D: 6000, alt: -120, peaks: 9, rough: 0.018, base: 0.58, lit: '#FFFFFF', shade: '#8AA2E4', snowShade: '#B3C5F2', rock: '#6E86CC', forest: '#93ABE2', haze: '#B9D6F4', ink: 'rgba(50,60,130,0.6)' },
-  { R: 0.88, h: 0.22, D: 4200, alt: -80, peaks: 12, rough: 0.024, base: 0.62, lit: '#FFFFFF', shade: '#6F87D8', snowShade: '#9EB3EE', rock: '#4C5FAE', forest: '#6F8BD0', haze: '#B9D6F4', ink: 'rgba(34,26,51,0.7)' },
+  // v8: lower, crisper, more contrasted ranges (they sat too tall and milky behind the bigger cone)
+  { R: 0.975, h: 0.15, D: 16000, alt: -300, peaks: 7, rough: 0.012, base: 0.55, lit: '#EEF3FF', shade: '#94A9E2', snowShade: '#BACAF2', rock: '#7F93CF', forest: '#8EA5DE', haze: '#A9C8F2', ink: 'rgba(70,90,160,0.45)' },
+  { R: 0.93, h: 0.13, D: 11000, alt: -250, peaks: 9, rough: 0.018, base: 0.58, lit: '#FAFBFF', shade: '#7189D8', snowShade: '#A5B8EE', rock: '#5569B9', forest: '#6E88D0', haze: '#A9C8F2', ink: 'rgba(50,60,130,0.55)' },
+  { R: 0.88, h: 0.11, D: 7500, alt: -200, peaks: 12, rough: 0.024, base: 0.62, lit: '#FFFFFF', shade: '#5A70C8', snowShade: '#93A9EA', rock: '#3D4D9C', forest: '#4F68B4', haze: '#A9C8F2', ink: 'rgba(34,26,51,0.65)' },
 ];
 function buildSky() {
   const g = new T.Group(); g.name = 'ART.sky';
@@ -834,7 +986,7 @@ function buildSky() {
   for (let i = 0; i < 14; i++) {
     const r = rng(500 + i);
     const tex = cloudTex(700 + (i % 6));
-    const m = new T.MeshBasicMaterial({ map: tex, alphaTest: 0.5, depthWrite: false, fog: false, side: T.DoubleSide, color: 0xffffff });
+    const m = keepAlpha(new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, fog: false, side: T.DoubleSide, color: 0xffffff }));
     const p = new T.Mesh(new T.PlaneGeometry(1, 0.5), m);
     const ang = (i / 14) * Math.PI * 2 + r() * 0.3, el = 0.10 + r() * 0.22, rad = 0.8 + r() * 0.08;
     const sc = 0.06 + r() * 0.07 + (i % 5 === 0 ? 0.05 : 0);
@@ -872,7 +1024,10 @@ void main(){
     if (d > 1.0) discard;
     float lit = step(0.0, -(p.x * 0.4 + p.y) + 0.2);
     c = mix(c * uShadeCol, c, lit);
-    c = mix(c, uInk, smoothstep(0.86, 0.94, d) * 0.7);
+    c = mix(c, uInk, smoothstep(0.86, 0.94, d) * 0.35);
+    // v8: powdery, see-through puffs (screen-door) so bursts never hide the rider
+    float hh = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
+    if (hh > mix(0.8, 0.2, d * d)) discard;
   } else if (vKind < 1.5) { // spark: four point star with hot core
     float d = pow(abs(q.x), 0.55) + pow(abs(q.y), 0.55);
     if (d > 1.0) discard;
@@ -897,8 +1052,10 @@ void main(){
     if (d > 1.0) discard;
     float t = -(p.x * 0.35 + p.y);
     c = t > 0.25 ? c : (t > -0.35 ? c * mix(vec3(1.0), uShadeCol, 0.5) : c * uShadeCol);
+    float hh = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
+    if (hh > mix(0.9, 0.3, d * d)) discard;
   }
-  gl_FragColor = vec4(c, 0.0);
+  gl_FragColor = vec4(c, vKind > 0.5 && vKind < 1.5 ? 0.38 : 0.12);
 }`;
 
 const PN = 2400;
@@ -936,8 +1093,8 @@ function puff(position, kind, velocity, scale) {
     const n = Math.round(14 * Math.min(2.5, s));
     for (let j = 0; j < n; j++) {
       const a = j / n * 6.283 + r() * 0.4, sp = (3 + r() * 4) * Math.sqrt(s);
-      emit(6, position.x + Math.cos(a) * 0.6, position.y + 0.2 + r() * 0.3, position.z + Math.sin(a) * 0.6,
-        vx * 0.25 + Math.cos(a) * sp, 1.5 + r() * 2.5 * s, vz * 0.25 + Math.sin(a) * sp, 0.8 + r() * 0.6, (0.6 + r() * 0.6) * Math.sqrt(s), snowCol());
+      emit(6, position.x + Math.cos(a) * 1.0, position.y + 0.1 + r() * 0.2, position.z + Math.sin(a) * 1.0,
+        vx * 0.2 + Math.cos(a) * sp * 1.2, 0.8 + r() * 1.4 * s, vz * 0.2 + Math.sin(a) * sp * 1.2, 0.6 + r() * 0.5, (0.3 + r() * 0.34) * Math.sqrt(s), snowCol());
     }
     for (let j = 0; j < n * 2; j++) {
       const a = r() * 6.283, sp = (4 + r() * 7) * Math.sqrt(s);
@@ -951,7 +1108,7 @@ function puff(position, kind, velocity, scale) {
     const c = k === 0 || k === 5 ? snowCol() : k === 1 ? col(r() < 0.5 ? PAL.yellow : '#FFF6C8') : k === 2 ? col(CONF[(r() * CONF.length) | 0]) : k === 3 ? col(r() < 0.5 ? PAL.dirt : PAL.slush) : col(r() < 0.5 ? PAL.yellow : PAL.neon);
     emit(k, position.x + (r() - 0.5) * 0.6, position.y + r() * 0.4, position.z + (r() - 0.5) * 0.6,
       vx * 0.35 + (r() - 0.5) * spd, vy * 0.35 + r() * spd * (k === 2 ? 1.2 : 0.7) + (k === 4 ? 0 : 1), vz * 0.35 + (r() - 0.5) * spd,
-      [0.9, 0.45, 2.4, 0.8, 0.5, 0.6][k] * (0.7 + r() * 0.6) , [0.42, 0.32, 0.22, 0.28, 0.45, 0.1][k] * (0.6 + r() * 0.8) * s, c);
+      [0.9, 0.45, 2.4, 0.8, 0.5, 0.6][k] * (0.7 + r() * 0.6) , [0.3, 0.32, 0.22, 0.28, 0.45, 0.1][k] * (0.6 + r() * 0.8) * s, c);
   }
 }
 /* continuous board spray: call every frame while carving / braking. amount 0..1, side = +1/-1 spray direction
@@ -1021,6 +1178,7 @@ function buildTrails() {
   for (let t = 0; t < TR_MAX; t++) for (let i = 0; i < TR_N - 1; i++) { const a = (t * TR_N + i) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   g.setIndex(idx);
   const m = new T.ShaderMaterial({ vertexShader: VS_TRAIL, fragmentShader: FS_TRAIL, transparent: true, depthWrite: false, side: T.DoubleSide });
+  keepAlpha(m);
   const mesh = new T.Mesh(g, m); mesh.frustumCulled = false; mesh.layers.set(1); mesh.renderOrder = 8; mesh.name = 'ART.trails';
   return mesh;
 }
@@ -1092,7 +1250,7 @@ void main(){
 }`;
 const FS_SNOW = `
 uniform vec3 uCol; varying float vA;
-void main(){ vec2 p = gl_PointCoord * 2.0 - 1.0; if (dot(p, p) > 1.0 || vA < 0.05) discard; gl_FragColor = vec4(uCol, 0.0); }`;
+void main(){ vec2 p = gl_PointCoord * 2.0 - 1.0; if (dot(p, p) > 1.0 || vA < 0.05) discard; gl_FragColor = vec4(uCol, 0.12); }`;
 function buildSnow() {
   const n = 500, r = rng(77), pos = new Float32Array(n * 3), seed = new Float32Array(n);
   for (let i = 0; i < n; i++) { pos[i * 3] = r() * 60; pos[i * 3 + 1] = r() * 36; pos[i * 3 + 2] = r() * 60; seed[i] = r(); }
@@ -1181,6 +1339,7 @@ function buildLightMesh(kind, lights) {
   g.instanceCount = lights.length;
   const m = new T.ShaderMaterial({ uniforms: { uOn: { value: 1 }, uTime: shared.uTime }, vertexShader: kind === 'halo' ? VS_HALO : VS_POOL, fragmentShader: kind === 'halo' ? FS_HALO : FS_POOL,
     transparent: true, depthWrite: false, blending: T.AdditiveBlending, polygonOffset: kind !== 'halo', polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  if (kind !== 'halo') { m.blending = T.CustomBlending; m.blendEquation = T.AddEquation; m.blendSrc = T.OneFactor; m.blendDst = T.OneFactor; m.blendEquationAlpha = T.AddEquation; m.blendSrcAlpha = T.ZeroFactor; m.blendDstAlpha = T.OneFactor; }
   const mesh = new T.Mesh(g, m); mesh.frustumCulled = false; mesh.layers.set(1); mesh.renderOrder = kind === 'halo' ? 9 : 3; mesh.name = 'ART.' + kind;
   return mesh;
 }
@@ -1200,7 +1359,7 @@ function applyLook() {
   shared.uRim.value.set(L.rim); shared.uNight.value = L.night; shared.uGlow.value = L.glow;
   shared.uFogCol.value.set(st.fogColorOverride && !st.night ? st.fogColorOverride : L.fog); shared.uFogSun.value.set(L.fogSun);
   shared.uInk.value.set(L.ink); if (st.postMat) st.postMat.uniforms.uInk.value.set(L.ink);
-  shared.uFogMax.value = st.night ? 0.72 : 0.7;
+  shared.uFogMax.value = st.night ? 0.72 : 0.66;
   if (st.skyMat) {
     const u = st.skyMat.uniforms;
     u.cTop.value.set(L.skyTop); u.cMid.value.set(L.skyMid); u.cHor.value.set(L.skyHor); u.cLow.value.set(L.skyLow);
@@ -1248,7 +1407,7 @@ function init(renderer, scene, camera) {
 function setFog(near, far, color) {
   st.fogNear = near || 450; st.fogFar = far || 9000; // polish: 3.8 km cone needs far haze (was 3000: everything past 1 km went milky)
   shared.uFogStart.value = st.fogNear * 0.15;
-  shared.uFogDen.value = 2.2 / st.fogFar;
+  shared.uFogDen.value = 3.0 / st.fogFar;
   if (color) st.fogColorOverride = color;
   if (st.scene && st.scene.fog) { st.scene.fog.near = st.fogNear; st.scene.fog.far = st.fogFar * 1.6; }
   if (st.inited) applyLook();
@@ -1274,6 +1433,7 @@ function update(dt, camera) {
       const u = c.userData; u.ang += u.speed * dt * 0.25;
       c.position.set(Math.sin(u.ang) * u.rad, u.el, Math.cos(u.ang) * u.rad);
       c.lookAt(0, u.el, 0);
+      if (!st.night) { const sd = shared.uSunDir.value, k = Math.max(0, (Math.sin(u.ang) * sd.x + Math.cos(u.ang) * sd.z) / Math.hypot(sd.x, sd.z)); c.material.color.setRGB(1, 0.99 - 0.03 * k * k, 0.98 - 0.08 * k * k); }
     }
     st.sky.updateMatrixWorld(true);
     if (st.snow) st.snow.material.uniforms.uCam.value.copy(_cp);
@@ -1582,6 +1742,19 @@ function textTex(str, style) {
       ctx.fillStyle = PAL.ink; ctx.fillRect(0, H * 0.12, W, 5); ctx.fillRect(0, H * 0.88 - 5, W, 5);
       if (style.dots) { ctx.fillStyle = style.dots; for (let x = 30; x < W; x += 70) { ctx.beginPath(); ctx.arc(x, H * 0.06, 9, 0, 6.28); ctx.arc(x + 35, H * 0.94, 9, 0, 6.28); ctx.fill(); } }
     }
+    if (kind === 'brand') {   // v8: crisp made-up sponsor-style wordmark: solid field, slanted accent slab, heavy italic type
+      ctx.fillStyle = style.bg || PAL.navy; ctx.fillRect(0, 0, W, H);
+      const ac = style.stripe || PAL.yellow;
+      ctx.fillStyle = ac; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(H * 0.55, 0); ctx.lineTo(H * 0.25, H); ctx.lineTo(0, H); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(W, H); ctx.lineTo(W - H * 0.55, H); ctx.lineTo(W - H * 0.25, 0); ctx.lineTo(W, 0); ctx.closePath(); ctx.fill();
+      ctx.fillRect(0, H * 0.86, W, H * 0.06);
+      let px = Math.floor(H * (style.size || 0.62)); ctx.font = RFONT(px); let tw = ctx.measureText(str).width; const maxW = W - H * 1.3;
+      if (tw > maxW) { px = Math.floor(px * maxW / tw); ctx.font = RFONT(px); }
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+      if (style.outline !== false) { ctx.lineWidth = Math.max(4, px * 0.14); ctx.strokeStyle = style.ink || '#141218'; ctx.strokeText(str, W / 2, H * 0.46); }
+      ctx.fillStyle = style.fg || PAL.white; ctx.fillText(str, W / 2, H * 0.46);
+      return;
+    }
     if (style.emblem) drawEmblem(ctx, H * 0.55, H / 2, H * 0.36, style.emblem);
     const left = style.emblem ? H * 1.0 : 0;
     letter(ctx, str, (W + left) / 2, H / 2 + 2, W - 60 - left, Math.floor(H * (style.size || 0.56)), style.fg || PAL.red, hashStr(str), style.outline);
@@ -1640,31 +1813,37 @@ function icicles(pb, x0, x1, y, z, n, len, axis) {
   }
 }
 function snowPillow(pb, w, d, x, y, z, t) { t = t || 0.35; pb.sph(1, 'snow', x, y - t * 0.4, z, w / 2 * 0.94, t * 1.4, d / 2 * 0.94, 12); }
+// v8 fir tier: cone with a jagged, drooping skirt (2N points: long drooping tips + short notches), closed underneath
+function firTierGeo(N, tipR, notchR, tipY, notchY) {
+  const key = 'fir' + [N, tipR, notchR, tipY, notchY].join('_');
+  return base(key, () => {
+    const pos = [], ring = [];
+    for (let i = 0; i < N * 2; i++) { const a = i / (N * 2) * TAU, tip = i % 2 === 0; const r = tip ? tipR : notchR; ring.push([Math.sin(a) * r, tip ? tipY : notchY, Math.cos(a) * r]); }
+    const apex = [0, 1, 0], under = [0, 0.18, 0];
+    for (let i = 0; i < ring.length; i++) { const p = ring[i], q = ring[(i + 1) % ring.length]; pos.push(...apex, ...p, ...q, ...under, ...q, ...p); }
+    const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g;
+  });
+}
 function tree(pb, v, snowy) {
-  const H = [9, 11.5, 7.5, 13][v], R = [3.0, 3.3, 3.5, 2.7][v], tiers = [4, 5, 3, 5][v];
-  pb.cylB(0.38, 2.2, 'bark', 0, -0.4, 0, 7);
+  const H = [9, 11.5, 7.5, 13][v], R = [3.0, 3.3, 3.5, 2.7][v], tiers = [5, 6, 4, 6][v];
+  pb.cylB(0.34, 2.0, 'bark', 0, -0.4, 0, 7);
+  const tierG = firTierGeo(9, 1, 0.66, -0.16, 0.1), capG = firTierGeo(9, 1, 0.74, -0.06, 0.12);
+  const greens = ['#1E6E4A', '#2A8A5C', '#24785A'];
   for (let i = 0; i < tiers; i++) {
-    const f = i / tiers, y0 = 1.3 + f * (H - 3.2), r = R * (1 - f * 0.68), h = Math.min(H - y0, 2.4 + (1 - f) * 2.6);
-    const tilt = (pb.r() - 0.5) * 0.12;
-    pb.cone(r, h, i % 2 ? 'pine' : 'green', 0, y0 + h / 2, 0, tilt, pb.r() * TAU, tilt, 9);
-    const sf = snowy ? 0.56 : (i >= tiers - 2 ? 0.34 : 0.18);
-    const ch = h * sf;
-    pb.cone(r * sf * 1.1, ch, 'snow', 0, y0 + h - ch / 2 + 0.06, 0, tilt, pb.r() * TAU, tilt, 9);
-    if (snowy) for (let k = 0; k < 3; k++) { const a = pb.r() * TAU, rr = r * 0.86; pb.sph(0.45, 'snow', Math.sin(a) * rr, y0 + 0.25, Math.cos(a) * rr, 1.2, 0.6, 1.2, 5); }
+    const f = i / tiers, y0 = 1.2 + f * (H - 2.6), r = R * (1 - f * 0.74), h = Math.min(H + 0.3 - y0, 2.2 + (1 - f) * 2.2);
+    const tilt = (pb.r() - 0.5) * 0.1, rot = pb.r() * TAU;
+    pb.add(tierG, greens[i % 3], 0, y0, 0, r, h, r, tilt, rot, tilt);
+    // snow load on the upper face of the tier: a jagged white cap (bigger on snowy trees and on the top tiers)
+    const sf = snowy ? 0.8 : (i >= tiers - 2 ? 0.55 : 0.32);
+    pb.add(capG, 'snow', 0, y0 + h * (1 - sf) + 0.05, 0, r * sf * 0.98, h * sf * 1.02, r * sf * 0.98, tilt, rot + 0.17, tilt);
   }
   pb.collide(0, 0, 1.0, H);
 }
-
 /* ---- nature ---- */
 def('pine', 4, (pb, o, v) => { tree(pb, v, false); });
 def('pine_snowy', 4, (pb, o, v) => {
   tree(pb, v, true);
-  if (v === 0 || v === 2) { // Tinsel Woods ornaments + gold star
-    const H = [9, 11.5, 7.5, 13][v], R = [3.0, 3.3, 3.5, 2.7][v];
-    for (let i = 0; i < 9; i++) { const f = 0.15 + (i / 9) * 0.6, a = i * 2.4; const r = R * (1 - f * 0.9) * 0.95; pb.sph(0.26, [PAL.red, PAL.gold, PAL.blue][i % 3], Math.sin(a) * r, 1.3 + f * (H - 3.2) + 0.2, Math.cos(a) * r, 1, 1, 1, 5); }
-    const star = []; for (let i = 0; i < 10; i++) { const a = i / 10 * TAU, rr = i % 2 ? 0.32 : 0.75; star.push([Math.sin(a) * rr, Math.cos(a) * rr]); }
-    pb.add(G.ext('star', star, 0.22), 'gold', 0, H + 0.45, 0);
-  }
+
 });
 def('dead_tree', 3, (pb, o, v) => {
   const c = '#7A665C', pts = [[0, 0, 0], [0.4 * (v - 1), 2.6, 0.2], [-0.3, 5.2, 0.1 * v], [0.2, 7.4, -0.2]];
@@ -2886,13 +3065,210 @@ def('superpipe_deco', 1, (pb, o) => {
   return { wob: 0.01, autoLight: false };
 });
 
+
+/* ------------------------------------------------------------------ v8 course props (SSX-style park + set dressing, made-up brands) */
+const BRANDS = [
+  ['KOLDFRONT', '#5A3FD6', '#B6E43A', '#FFFFFF'], ['ICEBOX', '#12B3A8', '#FFFFFF', '#0F2A4A'], ['NORTHBOUND', '#141218', '#FF7A1A', '#FFFFFF'],
+  ['HIGHLINE', '#E0262A', '#FFD12A', '#FFFFFF'], ['GRIMEWAVE', '#141218', '#C6F432', '#C6F432'], ['RADLINE', '#19C6C0', '#F2368C', '#FFFFFF'],
+  ['ZERO-G', '#4A4E5C', '#E8FF2A', '#FFFFFF'], ['PEAK TOUR', '#1D2E6E', '#FFD12A', '#FFFFFF'], ['HYPERPOP', '#FF2D3D', '#18161F', '#FFFFFF'], ['ALPENROSE', '#C8241F', '#F6F7FB', '#FFFFFF'],
+];
+const brandOf = (o, v, k) => { const b = BRANDS[((o.brand != null ? o.brand | 0 : v * 3) + (k || 0)) % BRANDS.length]; return o.text ? [o.text, b[1], b[2], b[3]] : b; };
+const brandStyle = (b, w, h) => ({ kind: 'brand', bg: b[1], stripe: b[2], fg: b[3], w: w || 768, h: h || 160 });
+// apply a matrix to everything a def added after `snap` (lists, rails, lights, text meshes): used for tilted / buried variants
+function pbSnap(pb) { const s = { lists: {}, rails: pb.rails.length, lights: pb.lights.length, extra: pb.extra.length }; for (const k in pb.lists) s.lists[k] = pb.lists[k].length; return s; }
+function pbXform(pb, snap, m) {
+  for (const k in pb.lists) for (let i = snap.lists[k] || 0; i < pb.lists[k].length; i++) pb.lists[k][i].applyMatrix4(m);
+  const v = new T.Vector3();
+  for (let i = snap.rails; i < pb.rails.length; i++) { const r = pb.rails[i]; v.set(r[0], r[1], r[2]).applyMatrix4(m); r[0] = v.x; r[1] = v.y; r[2] = v.z; v.set(r[3], r[4], r[5]).applyMatrix4(m); r[3] = v.x; r[4] = v.y; r[5] = v.z; }
+  for (let i = snap.lights; i < pb.lights.length; i++) { const l = pb.lights[i]; v.set(l.x, l.y, l.z).applyMatrix4(m); l.x = v.x; l.y = v.y; l.z = v.z; }
+  for (let i = snap.extra; i < pb.extra.length; i++) { const e = pb.extra[i]; e.updateMatrix(); e.applyMatrix4(m); }
+}
+function drift(pb, x, y, z, w, h, d) { pb.sph(1, 'snow', x, y, z, w, h, d, 12); }
+function railPosts(pb, pts, post, foot) {
+  for (const p of pts) { pb.seg([p[0], p[1] - 0.05, p[2]], [p[0], p[1] - post, p[2]], 0.06, 'steel', 6); if (foot) pb.box(0.7, 0.08, 0.45, 'metal', p[0], p[1] - post, p[2]); }
+}
+
+// kinked rail: flat -> down -> flat. length L (z), drop D. Rail top 1.0 m above the origin at the start; posts sink 1.6 m so it sits on a slope
+// that falls D over the middle half. Rails in userData follow the three sections.
+def('rail_kinked', 2, (pb, o, v) => {
+  const L = o.length || 12, D = o.height || 2.2, y0 = 1.0, a = v ? '#FF2D3D' : '#12B3A8';
+  const P = [[0, y0, -L / 2], [0, y0, -L / 4], [0, y0 - D, L / 4], [0, y0 - D, L / 2]];
+  for (let i = 0; i < 3; i++) { pb.seg(P[i], P[i + 1], 0.06, i === 1 ? a : PAL.steel, 10); pb.rail(P[i].map((q, k) => k === 1 ? q + 0.06 : q), P[i + 1].map((q, k) => k === 1 ? q + 0.06 : q)); }
+  railPosts(pb, [P[0], [0, y0, -L / 4 - 0.4], [0, y0 - D / 2, 0], [0, y0 - D, L / 4 + 0.4], P[3]], 1.6, false);
+  for (const q of [P[0], P[3]]) pb.sph(0.09, a, q[0], q[1], q[2], 1, 1, 1, 8);
+  return { wob: 0.0, ao: false };
+});
+// rainbow rail: arched (length L, rise 1.3 m), rail starts / ends 0.8 m up.
+def('rail_rainbow', 2, (pb, o, v) => {
+  const L = o.length || 10, rise = o.height || 1.3, n = 10, a = v ? PAL.purple : PAL.orange;
+  const P = []; for (let i = 0; i <= n; i++) { const t = i / n; P.push([0, 0.8 + rise * Math.sin(t * PI), -L / 2 + t * L]); }
+  for (let i = 0; i < n; i++) { pb.seg(P[i], P[i + 1], 0.07, i % 2 ? a : PAL.white, 10); pb.rail([P[i][0], P[i][1] + 0.07, P[i][2]], [P[i + 1][0], P[i + 1][1] + 0.07, P[i + 1][2]]); }
+  for (const i of [0, 3, 7, 10]) { const p = P[i]; pb.seg([0, p[1], p[2]], [0, -0.3, p[2]], 0.07, 'steel', 6); pb.box(0.9, 0.1, 0.5, 'metal', 0, 0.02, p[2]); }
+  return { wob: 0.0, ao: false };
+});
+// wall ride: a 10 m wide (x) x 4.5 m tall plywood wall leaning back 15 deg, painted brand face toward -z, braced behind.
+def('wallride', 2, (pb, o, v) => {
+  const W = o.length || 10, Hh = o.height || 4.5, b = brandOf(o, v), lean = 0.26;
+  const cy = Hh / 2 * Math.cos(lean), cz = Hh / 2 * Math.sin(lean), nY = Math.sin(lean), nZ = -Math.cos(lean);
+  pb.add(G.box(), '#C99A6A', 0, cy, cz, W, Hh, 0.18, lean, 0, 0);
+  pb.add(G.box(), b[1], 0, cy + nY * 0.1, cz + nZ * 0.1, W - 0.4, Hh - 0.4, 0.04, lean, 0, 0);
+  pb.text(b[0], W - 1.2, (Hh - 0.6) * 0.42, 0, cy + nY * 0.13, cz + nZ * 0.13, 0, brandStyle(b, 1024, 220)).rotation.x = lean;
+  pb.cyl(0.08, W, 'steel', 0, Hh * Math.cos(lean), Hh * Math.sin(lean) - 0.05, 0, 0, PI / 2, 8);
+  for (let i = 0; i <= 3; i++) { const x = -W / 2 + 0.3 + i * (W - 0.6) / 3; pb.seg([x, Hh * Math.cos(lean) - 0.2, Hh * Math.sin(lean) + 0.15], [x, 0, Hh * Math.sin(lean) + 2.2], 0.09, 'darkwood', 5); pb.boxB(0.3, 0.2, 0.3, 'concrete', x, 0, Hh * Math.sin(lean) + 2.2); }
+  drift(pb, 0, 0, 0.3, W * 0.55, 0.5, 0.9);
+  for (let i = 0; i < 4; i++) pb.collide(-W / 2 + (i + 0.5) * W / 4, 0.8, W / 8, Hh);
+  return { wob: 0.01 };
+});
+// shipping container: 12.2 x 2.6 x 2.4 m (length along z), corrugated, brand on the sides; grindable top edges (rails y 2.6).
+def('shipping_container', 4, (pb, o, v) => {
+  const b = brandOf(o, v), L = 12.2, W = 2.44, Hh = 2.6, c = ['#C8372D', '#1F6FB8', '#2F6B4F', '#E8A12A'][v];
+  pb.add(G.boxSZ(), (x, y, z) => (Math.floor((z + 0.5) * 60) % 2 ? c : bright(c, 0.82)), 0, Hh / 2, 0, W, Hh, L);
+  for (const sz of [-1, 1]) { pb.box(W + 0.06, Hh + 0.06, 0.16, bright(c, 0.7), 0, Hh / 2, sz * (L / 2 - 0.08)); for (const sx of [-1, 1]) pb.box(0.2, Hh + 0.1, 0.2, bright(c, 0.6), sx * W / 2, Hh / 2, sz * L / 2); }
+  for (const sx of [-1, 1]) { pb.box(0.24, 0.2, L + 0.1, bright(c, 0.6), sx * W / 2, Hh, 0); pb.box(0.24, 0.2, L + 0.1, bright(c, 0.6), sx * W / 2, 0.1, 0); }
+  for (const sx of [-0.4, 0.4]) pb.box(0.06, Hh * 0.8, 0.06, 'steel', sx, Hh / 2, L / 2 + 0.12);
+  for (const sx of [-1, 1]) pb.text(b[0], L * 0.62, Hh * 0.34, sx * (W / 2 + 0.03), Hh * 0.56, 0, -sx * PI / 2, brandStyle(b, 1024, 160));
+  drift(pb, 0, Hh, 0, W * 0.5, 0.22, L * 0.48);
+  for (const sx of [-1, 1]) pb.rail([sx * (W / 2 - 0.1), Hh + 0.12, -L / 2], [sx * (W / 2 - 0.1), Hh + 0.12, L / 2]);
+  for (const z of [-4.2, 0, 4.2]) pb.collide(0, z, 1.9, Hh);
+  return { wob: 0.0 };
+});
+// half-buried coach: the 'bus' (10 m) nose-down in a drift, roof still grindable. Footprint ~3 x 10 m, roof ~2 m above the snow.
+def('bus_buried', 2, (pb, o, v) => {
+  const sn = pbSnap(pb); DEFS.bus.fn(pb, Object.assign({}, o, { text: o.text || 'PEAK SHUTTLE' }), v);
+  const m = new T.Matrix4().makeRotationFromEuler(new T.Euler(-0.16, 0.0, v ? 0.12 : -0.1)); m.setPosition(0, -1.35, 0); pbXform(pb, sn, m);
+  drift(pb, 0, 0, -4.8, 2.6, 1.4, 2.2); drift(pb, 0, 0, 0, 2.2, 0.9, 6.0); for (const sx of [-1, 1]) drift(pb, sx * 1.6, 0, 1.0, 1.2, 0.8, 4.5);
+  return { wob: 0.04 };
+});
+// half-buried car (4.8 m), tilted into a drift.
+def('car_buried', 4, (pb, o, v) => {
+  const sn = pbSnap(pb); DEFS.car.fn(pb, o, v);
+  const m = new T.Matrix4().makeRotationFromEuler(new T.Euler(-0.22, 0.3, 0.18)); m.setPosition(0, -0.55, 0); pbXform(pb, sn, m);
+  drift(pb, 0, 0, -1.6, 1.6, 0.8, 1.6); drift(pb, 0.6, 0, 0.6, 1.3, 0.55, 2.4);
+  return { wob: 0.04 };
+});
+// scaffolding tower: 4 x 4 m footprint, 12 m tall, deck at 10 m with brand banners and a light bar (camera / DJ tower).
+def('scaffold_tower', 2, (pb, o, v) => {
+  const Hh = o.height || 12, b = brandOf(o, v), b2 = brandOf(o, v, 4);
+  const legs = [[-2, -2], [2, -2], [2, 2], [-2, 2]];
+  for (const [x, z] of legs) { pb.cylB(0.07, Hh, 'steel', x, 0, z, 6); pb.boxB(0.5, 0.06, 0.5, 'metal', x, 0, z); }
+  for (let y = 2; y <= Hh; y += 2) for (let k = 0; k < 4; k++) { const a = legs[k], c = legs[(k + 1) % 4]; pb.seg([a[0], y, a[1]], [c[0], y, c[1]], 0.05, 'steel', 4); if (y < Hh - 1) pb.seg([a[0], y, a[1]], [c[0], y + 2, c[1]], 0.035, 'metal', 4); }
+  pb.boxB(4.4, 0.15, 4.4, 'darkwood', 0, Hh - 2, 0);
+  for (const sx of [-1, 1]) pb.box(4.2, 0.08, 0.08, 'yellow', 0, Hh - 0.9, sx * 2.1);
+  pb.text(b[0], 4.0, 1.6, 0, Hh - 3.4, -2.06, 0, brandStyle(b, 768, 300));
+  pb.text(b2[0], 4.0, 1.6, 2.06, Hh - 5.4, 0, -PI / 2, brandStyle(b2, 768, 300));
+  pb.box(3.6, 0.3, 0.4, 'ink', 0, Hh + 0.2, -1.9);
+  pb.lit(() => { for (let i = 0; i < 4; i++) pb.box(0.6, 0.4, 0.15, '#FFF6DE', -1.35 + i * 0.9, Hh + 0.2, -2.12); });
+  pb.light(0, Hh, -3, '#FFF1D0', 22);
+  for (const [x, z] of legs) pb.collide(x, z, 0.5, Hh);
+  return { wob: 0.0, autoLight: false };
+});
+// jumbo screen: 14 x 8 m LED screen 4..12 m up on a truss, faces -z. Screen shows a brand card; frame LEDs glow at night.
+def('jumbo_screen', 2, (pb, o, v) => {
+  const W = 14, Hs = 8, y0 = 4.5, b = brandOf(o, v);
+  for (const sx of [-1, 1]) { lattice(pb, sx * (W / 2 - 0.6), 0.6, 0, y0 + Hs, 1.0, 1.0, 6, 'steel', 0.07, 'metal'); pb.boxB(1.8, 0.5, 1.8, 'concrete', sx * (W / 2 - 0.6), 0, 0.6); }
+  pb.box(W + 0.6, Hs + 0.6, 0.8, '#18161F', 0, y0 + Hs / 2, 0.2);
+  pb.text(b[0], W, Hs * 0.5, 0, y0 + Hs * 0.6, -0.25, 0, brandStyle(b, 1024, 300));
+  pb.text(o.sub || 'LIVE  ·  PEAK TOUR  ·  LIVE', W, Hs * 0.18, 0, y0 + Hs * 0.17, -0.25, 0, { kind: 'brand', bg: '#18161F', stripe: b[2], fg: b[2], w: 1024, h: 110, size: 0.5, outline: false });
+  pb.lit(() => { pb.box(W + 0.4, 0.14, 0.1, b[2], 0, y0 + Hs + 0.22, -0.22); pb.box(W + 0.4, 0.14, 0.1, b[2], 0, y0 - 0.22, -0.22); for (const sx of [-1, 1]) pb.box(0.14, Hs + 0.4, 0.1, b[2], sx * (W / 2 + 0.22), y0 + Hs / 2, -0.22); });
+  pb.light(0, y0 + Hs / 2, -3, col(b[1]).getHex(), 26);
+  for (const sx of [-1, 1]) pb.collide(sx * (W / 2 - 0.6), 0.6, 1.2, y0 + Hs);
+  return { wob: 0.0, autoLight: false };
+});
+// start hut: 5 x 4 m cabin on a 1.2 m deck with a start gate opening toward +z (riders leave toward +z), brand fascia, lamp.
+def('start_hut', 2, (pb, o, v) => {
+  const b = brandOf(o, v), c = v ? '#2F6B4F' : '#C8372D';
+  pb.boxB(8, 1.2, 7, 'darkwood', 0, 0, 0); for (let i = 0; i < 8; i++) pb.box(8.02, 0.05, 0.05, 'wood', 0, 1.2, -3.4 + i);
+  pb.boxB(5, 3, 4, c, 0, 1.2, -1.2); pb.prism(5.4, 1.4, 4.6, 'darkwood', 0, 4.2, -1.2, PI / 2);
+  pb.add(G.prism(), 'snow', 0, 4.5, -1.2, 4.8, 1.15, 5.0, 0, PI / 2, 0);
+  pb.win(-1.4, 2.8, -3.22, 1.2, 0.9, 0, '#F3EAD8'); pb.win(1.4, 2.8, -3.22, 1.2, 0.9, 0, '#F3EAD8');
+  pb.box(1.4, 2.2, 0.1, bright(c, 0.6), 0, 2.3, 0.82);
+  pb.text(b[0], 4.8, 0.9, 0, 3.9, 0.86, PI, brandStyle(b, 768, 150));
+  for (const sx of [-1, 1]) { pb.cylB(0.1, 2.0, PAL.steel, sx * 1.5, 1.2, 3.2, 8); pb.sph(0.14, b[2], sx * 1.5, 3.25, 3.2, 1, 1, 1, 8); }
+  pb.cyl(0.05, 3.0, PAL.yellow, 0, 1.75, 3.2, 0, 0, PI / 2, 6);
+  pb.lit(() => { pb.box(0.4, 0.3, 0.3, '#FFE3A3', 1.6, 3.5, 0.9); pb.box(0.25, 0.25, 0.25, '#3AFF6A', -1.5, 3.4, 3.2); });
+  pb.light(1.6, 3.4, 1.4, '#FFE3A3', 10);
+  pb.collide(0, -1.2, 3.0, 4.5);
+  return { wob: 0.02, autoLight: false };
+});
+// tunnel: corrugated half-tube you ride through. Radius 4 m, length L along z (default 18), snow piled on top, light strips inside.
+def('tunnel', 2, (pb, o, v) => {
+  const L = o.length || 18, R = 4.2, n = Math.round(L / 0.6);
+  for (let i = 0; i < n; i++) { const z = -L / 2 + (i + 0.5) * L / n; pb.tor(R, 0.16, i % 2 ? PAL.steel : PAL.metal, 0, 0, z, 0, 0, 0, PI, 18); }
+  const shell = new T.CylinderGeometry(R + 0.12, R + 0.12, L, 18, 1, true, -PI / 2, PI); prep(shell);
+  pb.add(shell, '#9AA2B8', 0, 0, 0, 1, 1, 1, -PI / 2, 0, 0);
+  const cap = new T.CylinderGeometry(R + 0.55, R + 0.55, L - 0.6, 18, 1, true, -1.15, 2.3); prep(cap);
+  pb.add(cap, 'snow', 0, 0, 0, 1, 1, 1, -PI / 2, 0, 0);
+  for (const sx of [-1, 1]) drift(pb, sx * (R + 0.6), 0, 0, 1.4, 1.6, L * 0.5);
+  for (const sz of [-1, 1]) { pb.tor(R + 0.2, 0.35, v ? PAL.yellow : PAL.orange, 0, 0, sz * L / 2, 0, 0, 0, PI, 18); }
+  const b = brandOf(o, v); pb.text(b[0], R * 1.5, 1.0, 0, R + 0.6, -L / 2 - 0.4, 0, brandStyle(b, 768, 160));
+  pb.lit(() => { for (const sx of [-1, 1]) pb.box(0.12, 0.12, L - 1, '#BFF0FF', sx * R * 0.72, R * 0.68, 0); });
+  for (let i = 0; i < 3; i++) pb.light(0, R * 0.7, -L / 2 + (i + 0.5) * L / 3, '#BFF0FF', 9);
+  for (const sx of [-1, 1]) for (const sz of [-1, 0, 1]) pb.collide(sx * (R + 0.8), sz * L / 3, 1.0, R);
+  return { wob: 0.01, autoLight: false };
+});
+// ice-fishing shack: 3 x 2.4 m, 2.8 m tall, bright plank walls, stove pipe, glowing window. Faces -z.
+def('ice_shack', 3, (pb, o, v) => {
+  const c = ['#E0322A', '#1F6FB8', '#F2B623'][v];
+  pb.add(G.boxSX(), (x, y, z) => (Math.floor((x + 0.5) * 12) % 2 ? c : bright(c, 0.85)), 0, 1.15, 0, 3, 2.3, 2.4);
+  pb.roof(3.4, 0.8, 2.8, 'darkwood', 0, 2.3, 0); pb.add(G.prism(), 'snow', 0, 2.45, 0, 2.9, 0.7, 3.2, 0, PI / 2, 0);
+  pb.box(0.9, 1.8, 0.08, bright(c, 0.6), 0.6, 0.95, -1.22); pb.win(-0.7, 1.4, -1.22, 0.6, 0.5, 0, PAL.cream, '#FFC870', false);
+  pb.cylB(0.09, 1.4, 'ink', 1.0, 2.4, 0.5, 6); pb.cylB(0.14, 0.12, 'ink', 1.0, 3.75, 0.5, 6);
+  pb.boxB(3.2, 0.15, 0.4, 'darkwood', 0, 0, -1.4); pb.cylB(0.18, 0.5, 'darkwood', -1.2, 0, -1.6, 6);
+  pb.light(-0.7, 1.4, -1.6, '#FFC870', 7);
+  pb.collide(0, 0, 1.8, 2.8);
+  return { wob: 0.05, autoLight: false };
+});
+// light rig: truss arch spanning `length` (default 16 m, 8 m clear) with par-can lights + brand banner. Lights glow at night.
+def('light_rig', 2, (pb, o, v) => {
+  const L = o.length || 16, Hh = 8, b = brandOf(o, v);
+  for (const sx of [-1, 1]) { lattice(pb, sx * L / 2, 0, 0, Hh, 0.6, 0.6, 4, 'steel', 0.05, 'metal'); pb.boxB(1.2, 0.3, 1.2, 'concrete', sx * L / 2, 0, 0); }
+  for (const dz of [-0.3, 0.3]) for (const dy of [0, 0.6]) pb.seg([-L / 2, Hh + dy, dz], [L / 2, Hh + dy, dz], 0.05, 'steel', 6);
+  for (let i = 0; i <= Math.round(L / 1.2); i++) { const x = -L / 2 + i * 1.2; pb.seg([x, Hh, -0.3], [x + 0.6, Hh + 0.6, 0.3], 0.03, 'metal', 4); }
+  pb.text(b[0], L * 0.55, 1.4, 0, Hh - 1.0, -0.35, 0, brandStyle(b, 1024, 180));
+  const n = Math.max(4, Math.round(L / 2.2)), cols = ['#FF3FA4', '#3AD7FF', '#FFE14A', '#9CEB7A'];
+  for (let i = 0; i < n; i++) { const x = -L / 2 + 1 + i * (L - 2) / (n - 1); pb.cyl(0.22, 0.45, 'ink', x, Hh - 0.35, -0.35, -0.7, 0, 0, 8); pb.lit(() => pb.cyl(0.17, 0.05, cols[i % 4], x, Hh - 0.53, -0.55, -0.7, 0, 0, 8)); }
+  for (let i = 0; i < 3; i++) pb.light(-L / 3 + i * L / 3, Hh - 1, -1, cols[i % 4], 14);
+  for (const sx of [-1, 1]) pb.collide(sx * L / 2, 0, 0.7, Hh);
+  return { wob: 0.0, autoLight: false };
+});
+// inflatable brand arch: 12 m span, 7 m tall tube arch with a brand banner. Origin centre, riders pass along +z.
+def('arch_inflatable', 3, (pb, o, v) => {
+  const L = o.length || 12, b = brandOf(o, v), R = L / 2;
+  pb.add(G.tor(0.11, PI, 24, 10), (x, y, z) => (Math.floor((Math.atan2(y, x) / PI) * 10) % 2 ? b[1] : b[2]), 0, 0.2, 0, R, R * 1.1, R);
+  for (const sx of [-1, 1]) { pb.cyl(1.0, 0.8, b[1], sx * R, 0.4, 0, 0, 0, 0, 12); pb.sph(0.35, 'ink', sx * R, 0.2, -1.0, 1, 0.5, 1, 6); }
+  pb.text(b[0], L * 0.62, 1.5, 0, R * 1.1 - 0.6, -0.75, 0, brandStyle(b, 1024, 200));
+  for (const sx of [-1, 1]) pb.collide(sx * R, 0, 1.1, R);
+  return { wob: 0.02 };
+});
+// feather flag: 4.6 m teardrop flag on a bent pole, brand colours, sways. 1 x 0.2 m footprint.
+def('feather_flag', 4, (pb, o, v) => {
+  const b = brandOf(o, v);
+  pb.cylB(0.04, 4.6, 'steel', 0, 0, 0, 5); pb.boxB(0.6, 0.12, 0.6, 'metal', 0, 0, 0);
+  pb.into('cloth', [0, 0, 0]);
+  const g = new T.PlaneGeometry(1, 1, 2, 10); prep(g);
+  const p = g.attributes.position.array; for (let i = 0; i < p.length; i += 3) { const t = p[i + 1] + 0.5, x = p[i] + 0.5; const w = 0.85 * Math.sin(Math.min(1, t * 1.25) * PI * 0.62) + 0.15; p[i] = x * w; p[i + 1] = 0.6 + t * 4.0 + x * w * 0.25 * t; }
+  g.computeVertexNormals();
+  pb.add(g, (x, y, z) => (y > 3.2 && y < 3.7 ? b[2] : x > 0.75 * (y / 4.6) ? bright(b[1], 0.8) : b[1]), 0.04, 0, 0, 1, 1, 1);
+  pb.into();
+  return { wob: 0.0, ao: false, anim: (grp) => { const f = grp.getObjectByName('cloth'); const ph = v * 1.7 + (o.seed | 0) * 0.37; return t => { if (f) f.rotation.y = Math.sin(t * 1.9 + ph) * 0.35 - 0.3; }; } };
+});
+// safety net: orange B-net course boundary on poles, `length` along x (default 20 m), 2.2 m tall.
+def('safety_net', 1, (pb, o) => {
+  const L = o.length || 20, n = Math.max(2, Math.round(L / 4));
+  for (let i = 0; i <= n; i++) { const x = -L / 2 + i * L / n; pb.cylB(0.06, 2.5, 'yellow', x, 0, 0, 6); pb.sph(0.08, 'ink', x, 2.5, 0, 1, 1, 1, 6); }
+  pb.add(G.boxSX(), (x, y) => (Math.floor((y + 0.5) * 8) % 2 ? '#FF6A1E' : '#F25410'), 0, 1.3, 0, L, 2.0, 0.04);
+  pb.box(L, 0.12, 0.06, '#FFFFFF', 0, 2.3, -0.02);
+  for (let i = 0; i < n; i++) pb.collide(-L / 2 + (i + 0.5) * L / n, 0, L / n / 2, 2.4);
+  return { wob: 0.01, ao: false };
+});
+
 /* ------------------------------------------------------------------ ART.build */
 const _buildCache = {};
 function build(type, opts) {
   const o = Object.assign({ seed: 0, scale: 1 }, opts || {});
   const d = DEFS[type] || DEFS._placeholder;
   const v = o.variant != null ? (o.variant | 0) % d.variants : Math.abs((o.seed | 0)) % d.variants;
-  const key = [type, v, o.text || '', o.length || '', o.color || '', o.count || '', o.width || '', o.depth || '', o.height || '', type === 'crowd' || type === 'fireworks_launcher' ? o.seed : ''].join('|');
+  const key = [type, v, o.text || '', o.brand != null ? o.brand : '', o.length || '', o.color || '', o.count || '', o.width || '', o.depth || '', o.height || '', type === 'crowd' || type === 'fireworks_launcher' ? o.seed : ''].join('|');
   let e = _buildCache[key];
   if (!e) {
     const pb = new PB(hashStr(key));
@@ -3003,8 +3379,88 @@ const CHARS = [
     sleeve: t => (t > 0.9 ? '#1D2E6E' : _cc('#F6F7FB', '#52B6F0', t * 1.2 - 0.1)),
     pant: (t, up) => (!up && t > 0.86 ? '#52B6F0' : !up && Math.abs(t - 0.22) < 0.07 ? '#2D4490' : '#1D2E6E'),
   },
+  { // 9 — street rat. Backwards five-panel cap over shoulder-length locs, oversized lime/black drip coat, washed denim baggies.
+    name: 'Rio Vega', blurb: 'Street rat from the city rails. Treats every handrail like a dare.', stats: { speed: 3, tricks: 5, air: 3 }, pref: 'board',
+    skin: '#8A5232', eyeC: '#24140C', face: 'grin', hair: 'locs', hairC: '#1A120E', hairTip: '#C6F432', hat: 'cap', hatC: '#141218', hatC2: '#C6F432',
+    goggles: 'shades', lens: ['#C6F432', '#1E9E5A'], frameC: '#141218',
+    jacket: '#141218', jacket2: '#C6F432', pants: '#3D5E9E', pants2: '#9CB4E0', mitt: '#C6F432', boot: '#F6F7FB', zipC: '#C6F432',
+    build: [1.02, 1.0], fit: 1.2, chain: '#F2C230', gear: ['#C6F432', '#141218', '#3D5E9E'],
+    sleeve: t => (t > 0.9 ? '#C6F432' : t > 0.86 ? '#141218' : Math.abs(t - 0.4) < 0.05 ? '#C6F432' : '#141218'),
+    pant: (t, up, x, y, z) => (!up && t > 0.88 ? '#2B467A' : (vnoise3(x * 14, y * 14, z * 14) > 0.66 ? '#9CB4E0' : (up && Math.abs(t - 0.55) < 0.08 && x > 0 ? '#FF7A1A' : '#3D5E9E'))),
+  },
+  { // 10 — old-school. Tall headband + high side pony, retro one-piece with neon triangles, white-frame shades.
+    name: 'Lena Kask', blurb: 'Old-school ripper. One-piece suit, zero irony, all the style points.', stats: { speed: 4, tricks: 4, air: 3 }, pref: 'ski',
+    skin: '#F2CDB4', eyeC: '#2F5A7A', face: 'smile', hair: 'pony', hairC: '#F2C97A', hat: 'band', hatC: '#F2368C',
+    goggles: 'shades', lens: ['#7AF0FF', '#B04BFF'], frameC: '#FFFFFF',
+    jacket: '#19C6C0', jacket2: '#F2368C', pants: '#19C6C0', pants2: '#5B2BB8', mitt: '#FFE13A', boot: '#F6F7FB', zipC: '#5B2BB8',
+    build: [0.95, 1.02], size: 0.97, fit: 0.96, collar: 'high', gear: ['#19C6C0', '#F2368C', '#FFE13A'],
+    sleeve: t => (t > 0.9 ? '#FFE13A' : t > 0.55 ? '#F2368C' : t > 0.48 ? '#FFE13A' : '#19C6C0'),
+    pant: (t, up) => (!up && t > 0.86 ? '#5B2BB8' : !up && t > 0.6 ? '#F2368C' : !up && t > 0.54 ? '#FFE13A' : '#19C6C0'),
+  },
+  { // 11 — moto daredevil. Open-face moto helmet with a peak and a racing stripe, goggles up, leather-look jacket with 70s stripes.
+    name: 'Moe Tatum', blurb: 'Ex-motocross daredevil. Sleds like the throttle is stuck open.', stats: { speed: 5, tricks: 2, air: 4 }, pref: 'sled',
+    skin: '#C88E62', eyeC: '#2A1A10', face: 'grin', hair: 'buzz', hairC: '#2A1A10', hat: 'moto', hatC: '#F2E6C8', hatC2: '#F2762E',
+    goggles: 'fore', lens: ['#FFB43A', '#E0262A'], frameC: '#6B3A1F',
+    jacket: '#6B3A1F', jacket2: '#F2E6C8', pants: '#2A2430', pants2: '#F2762E', mitt: '#F2E6C8', boot: '#6B3A1F', zipC: '#F2E6C8',
+    build: [1.14, 1.0], head: [1.0, 1.0, 1.02], fit: 1.06, gear: ['#F2762E', '#F2E6C8', '#6B3A1F'],
+    sleeve: t => (t > 0.9 ? '#F2E6C8' : Math.abs(t - 0.3) < 0.035 ? '#F2762E' : Math.abs(t - 0.38) < 0.03 ? '#F2E6C8' : '#6B3A1F'),
+    pant: (t, up, x) => (!up && t > 0.86 ? '#6B3A1F' : Math.abs(x) > 0.07 && x > 0 ? '#F2762E' : '#2A2430'),
+  },
+  { // 12 — park skier. Giant pompom beanie, oversized white tall-tee shell with a red/black checker yoke, baggy black pants.
+    name: 'Yuki Arai', blurb: 'Park skier. Switch everything, socks never match, never misses a bonk.', stats: { speed: 3, tricks: 5, air: 4 }, pref: 'ski',
+    skin: '#F0CDB0', eyeC: '#24182A', face: 'cool', hair: 'bob', hairC: '#121218', hat: 'pompom', hatC: '#FF2D3D', hatC2: '#F6F7FB',
+    goggles: 'on', lens: ['#FF8FD0', '#FF2D3D'], frameC: '#F6F7FB',
+    jacket: '#F6F7FB', jacket2: '#FF2D3D', pants: '#18161F', pants2: '#FF2D3D', mitt: '#FF2D3D', boot: '#F6F7FB', zipC: '#18161F',
+    build: [0.94, 0.98], size: 0.94, fit: 1.24, gear: ['#F6F7FB', '#FF2D3D', '#18161F'],
+    sleeve: t => (t > 0.9 ? '#FF2D3D' : t > 0.62 && t < 0.7 ? '#18161F' : '#F6F7FB'),
+    pant: (t, up) => (!up && t > 0.84 ? '#FF2D3D' : '#18161F'),
+  },
+  { // 13 — night shift. Long jet-black hair, toxic-orange gaiter, black shell with jagged orange shards.
+    name: 'Dagger Lund', blurb: 'Rides after the lifts close. Heavy music, heavier landings.', stats: { speed: 4, tricks: 3, air: 4 }, pref: 'board',
+    skin: '#EBC3A8', eyeC: '#5A6A2A', face: 'fierce', hair: 'long', hairC: '#0E0C12', hairTip: '#6A3CB8', hat: 'band', hatC: '#FF5A1F',
+    goggles: 'fore', lens: ['#FFB43A', '#FF3A1F'], frameC: '#18161F',
+    jacket: '#17141F', jacket2: '#FF5A1F', pants: '#17141F', pants2: '#FF5A1F', mitt: '#17141F', boot: '#17141F', zipC: '#FF5A1F',
+    build: [0.96, 1.07], size: 1.04, fit: 1.08, gear: ['#17141F', '#FF5A1F', '#8A8FA8'],
+    sleeve: t => (t > 0.9 ? '#FF5A1F' : (t > 0.2 && t < 0.24) || (t > 0.3 && t < 0.32) ? '#FF5A1F' : '#17141F'),
+    pant: (t, up, x, y, z) => (!up && t > 0.88 ? '#FF5A1F' : (vnoise3(x * 6, y * 22, z * 6) > 0.74 ? '#3A3446' : '#17141F')),
+  },
+  { // 14 — luxe street. Fur-trimmed hood up, gold chain, cream / chocolate monogram parka, chocolate cargos.
+    name: 'Kofi Mensah', blurb: 'Rolls up in head-to-toe custom. Somehow it never gets snow on it.', stats: { speed: 4, tricks: 4, air: 2 }, pref: 'ski',
+    skin: '#5E3620', eyeC: '#1E120A', face: 'smirk', hair: 'buzz', hairC: '#120C0A', hat: 'hood', hatC: '#F0E2C4', hatC2: '#5A3A22', fur: '#E9DCC6', chain: '#F2C230',
+    goggles: 'shades', lens: ['#FFE07A', '#C8862A'], frameC: '#F2C230',
+    jacket: '#F0E2C4', jacket2: '#5A3A22', pants: '#5A3A22', pants2: '#F0E2C4', mitt: '#5A3A22', boot: '#F0E2C4', zipC: '#F2C230',
+    build: [1.12, 1.0], fit: 1.22, gear: ['#F0E2C4', '#5A3A22', '#F2C230'],
+    sleeve: t => (t > 0.9 ? '#5A3A22' : Math.abs(t - 0.7) < 0.04 ? '#F2C230' : '#F0E2C4'),
+    pant: (t, up) => (!up && t > 0.86 ? '#F0E2C4' : up && Math.abs(t - 0.6) < 0.1 ? '#4A2E1A' : '#5A3A22'),
+  },
+  { // 15 — alpine sled queen. Trapper hat with fur flaps + pompom, long pigtail braids, red Nordic knit, white bib.
+    name: 'Greta Haas', blurb: 'Grew up on the village sled run. Takes the racing line through your elbow.', stats: { speed: 4, tricks: 2, air: 3 }, pref: 'sled',
+    skin: '#F6D2BE', eyeC: '#3A6A9A', face: 'smile', hair: 'pigtails', hairC: '#E6B860', hairTie: '#C8241F', hat: 'earflap', hatC: '#C8241F', hatC2: '#F3EAD8',
+    jacket: '#C8241F', jacket2: '#F6F7FB', pants: '#F6F7FB', pants2: '#C8241F', mitt: '#F6F7FB', boot: '#C8241F', zipC: '#F6F7FB',
+    build: [0.98, 0.96], size: 0.95, fit: 1.1, bib: '#F6F7FB', gear: ['#C8241F', '#F6F7FB', '#1D2E6E'],
+    sleeve: t => (t > 0.9 ? '#F6F7FB' : (Math.abs(t - 0.5) < 0.06 ? ((t * 60 | 0) % 2 ? '#F6F7FB' : '#C8241F') : Math.abs(t - 0.62) < 0.015 ? '#F6F7FB' : '#C8241F')),
+    pant: (t, up) => (!up && t > 0.86 ? '#C8241F' : up && Math.abs(t - 0.45) < 0.12 ? '#E6E8EE' : '#F6F7FB'),
+  },
+  { // 16 — techwear ghost. Hood up, gaiter, slate-grey asymmetric shell with hi-vis tape, utility straps.
+    name: 'Zed Kowal', blurb: 'Techwear tactician. Plans every line, then sends it twice as fast.', stats: { speed: 5, tricks: 3, air: 3 }, pref: 'board',
+    skin: '#D9A27C', eyeC: '#2A2A2A', face: 'focus', hair: 'buzz', hairC: '#1A1614', hat: 'hood', hatC: '#4A4E5C', hatC2: '#2A2C34', mask: 'gaiter', maskC: '#2A2C34', maskC2: '#4A4E5C',
+    goggles: 'on', lens: ['#E8FF2A', '#1EA05A'], frameC: '#2A2C34',
+    jacket: '#4A4E5C', jacket2: '#E8FF2A', pants: '#2A2C34', pants2: '#E8FF2A', mitt: '#2A2C34', boot: '#2A2C34', zipC: '#E8FF2A',
+    build: [1.0, 1.04], fit: 1.1, pack: ['#2A2C34', '#E8FF2A'], gear: ['#4A4E5C', '#E8FF2A', '#2A2C34'],
+    sleeve: (t, x) => (t > 0.9 ? '#2A2C34' : x > 0 && Math.abs(t - 0.45) < 0.04 ? '#E8FF2A' : '#4A4E5C'),
+    pant: (t, up, x) => (!up && t > 0.86 ? '#E8FF2A' : up && x > 0.06 ? '#3A3D48' : '#2A2C34'),
+  },
+  { // 17 — the veteran. Leather aviator cap + round goggles, white beard, argyle wool sweater, tweed knickers.
+    name: 'Gunnar Ek', blurb: 'Forty winters on this hill. Still out-carves the whole tour on old skis.', stats: { speed: 4, tricks: 3, air: 2 }, pref: 'ski',
+    skin: '#E8B194', eyeC: '#3A6A9A', face: 'cool', hair: 'tufts', hairC: '#D8D8DC', beard: '#E8E8EE', hat: 'aviator', hatC: '#7A4A2A', hatC2: '#E9DCC6',
+    goggles: 'fore', lens: ['#9FE8FF', '#3A8ACC'], frameC: '#B88A3A',
+    jacket: '#2F6B4F', jacket2: '#F2C230', pants: '#8A6A44', pants2: '#5E472C', mitt: '#7A4A2A', boot: '#5A3420', zipC: '#F2C230',
+    build: [1.1, 0.97], head: [1.0, 1.0, 1.02], fit: 1.06, gear: ['#2F6B4F', '#F2C230', '#C8241F'],
+    sleeve: t => (t > 0.9 ? '#7A4A2A' : t > 0.84 ? '#F2C230' : '#2F6B4F'),
+    pant: (t, up, x, y, z) => (!up && t > 0.6 ? (t > 0.86 ? '#5A3420' : ((y * 40 | 0) % 2 ? '#C8241F' : '#F3EAD8')) : plaidAt(Math.atan2(x, z) * 0.05, y, 0.04, '#8A6A44', '#6E5234', '#7A5C3A')),
+  },
 ];
-const PLAYER_COUNT = 3;
+const PLAYER_COUNT = 9;
 
 /* ---------------- faces (canvas, 256 x 256 per expression: normal on top, shock below) */
 function drawFace(ctx, ch, oy, shock) {
@@ -3213,11 +3669,72 @@ const PAINT = [
       P.rect(0.385, 0.2, 0.415, 0.74, '#1D2E6E'); P.rect(0.585, 0.2, 0.615, 0.74, '#1D2E6E'); P.text('FROST', 0.66, 0.6, 18, '#1D2E6E'); },
     top(T) { T.gradL('#F6F7FB', '#B6E6FF', '#52B6F0'); T.poly([[0, 1], [0.08, 0.55], [0.16, 0.78], [0.26, 0.25], [0.37, 0.7], [0.45, 0.45], [0.55, 0.85], [0.6, 1]], '#1D2E6E'); T.poly([[0.26, 0.25], [0.3, 0.37], [0.27, 0.42], [0.22, 0.38]], '#F6F7FB'); T.text('FROST', 0.78, 0.5, 80, '#1D2E6E'); },
   },
+  { // Rio Vega — GRIMEWAVE (black coat, lime paint drips, denim hem)
+    jacket(P) { P.band(0, VH, '#3D5E9E'); P.band(VH, 1, '#141218');
+      const r = rng(19); for (let i = 0; i < 40; i++) { const u = r(), w = 0.008 + r() * 0.018, v1 = 1, v0 = 0.62 + r() * 0.3; P.rect(u, v0, u + w, v1, '#C6F432'); P.circle(u + w / 2, v0, w * 260, '#C6F432'); }
+      P.band(0.95, 1, '#C6F432'); P.text('GRIMEWAVE', 0, 0.5, 34, '#C6F432', { stroke: '#141218', lw: 6 }); P.text('GW', 0.62, 0.58, 22, '#C6F432', { italic: false });
+      P.rect(0.4, 0.25, 0.47, 0.34, '#FF7A1A'); },
+    top(T) { T.fill('#141218'); const r = rng(23); for (let i = 0; i < 60; i++) { const u = r(); T.rect(u, 0, u + 0.01 + r() * 0.02, 0.2 + r() * 0.6, '#C6F432'); }
+      T.rect(0.2, 0.32, 0.8, 0.68, '#C6F432'); T.text('GRIMEWAVE', 0.5, 0.5, 64, '#141218', { italic: true }); },
+  },
+  { // Lena Kask — RADLINE (teal one-piece, magenta + yellow triangles, purple stripe)
+    jacket(P) { P.band(0, 1, '#19C6C0'); P.band(0.36, 0.44, '#5B2BB8');
+      for (let i = 0; i < 10; i++) { const u = i / 10; P.poly([[u, 0.46], [u + 0.05, 0.66], [u + 0.1, 0.46]], i % 2 ? '#F2368C' : '#FFE13A'); }
+      for (let i = 0; i < 20; i++) { const u = i / 20 + 0.025; P.poly([[u, 0.98], [u + 0.025, 0.86], [u + 0.05, 0.98]], '#F2368C'); }
+      P.text('RADLINE', 0, 0.76, 36, '#F6F7FB', { stroke: '#5B2BB8', lw: 7 }); P.text('RAD', 0.65, 0.76, 18, '#5B2BB8'); },
+    top(T) { T.gradL('#19C6C0', '#5B2BB8', '#F2368C'); for (let i = 0; i < 9; i++) T.poly([[i / 9, 1], [i / 9 + 0.055, 0.35], [i / 9 + 0.11, 1]], i % 2 ? '#FFE13A' : '#F2368C'); T.text('RADLINE', 0.5, 0.32, 78, '#F6F7FB', { stroke: '#5B2BB8' }); },
+  },
+  { // Moe Tatum — DUSTBOWL MOTO (brown leather, cream + orange 70s stripes, number plate)
+    jacket(P) { P.band(0, 1, '#6B3A1F'); for (const [v, c] of [[0.6, '#F2E6C8'], [0.55, '#F2762E'], [0.5, '#E0B43A']]) P.band(v, v + 0.04, c);
+      P.rect(-0.09, 0.66, 0.09, 0.9, '#F2E6C8'); P.text('33', 0, 0.78, 50, '#6B3A1F', { italic: false }); P.text('DUSTBOWL', 0, 0.3, 30, '#F2E6C8'); P.text('MOTO', 0.5, 0.72, 22, '#F2762E');
+      P.band(VH, VH + 0.04, '#2A2430'); },
+    top(T) { T.fill('#F2E6C8'); for (const [v, c] of [[0.3, '#6B3A1F'], [0.42, '#F2762E'], [0.54, '#E0B43A']]) T.rect(0, v, 1, v + 0.1, c); T.rect(0.68, 0.1, 0.92, 0.9, '#6B3A1F'); T.text('33', 0.8, 0.5, 120, '#F2E6C8', { italic: false }); T.text('DUSTBOWL', 0.33, 0.85, 50, '#6B3A1F'); },
+  },
+  { // Yuki Arai — HYPERPOP (white tall shell, checker yoke, red bars)
+    jacket(P) { P.band(0, 1, '#F6F7FB'); for (let i = 0; i < 40; i++) for (let j = 0; j < 2; j++) P.rect(i / 40, 0.8 + j * 0.06, (i + 1) / 40, 0.86 + j * 0.06, (i + j) % 2 ? '#18161F' : '#F6F7FB');
+      P.band(0.78, 0.8, '#FF2D3D'); P.text('HYPERPOP', 0, 0.55, 34, '#FF2D3D', { stroke: '#18161F', lw: 6 }); P.rect(0.6, 0.48, 0.7, 0.62, '#FF2D3D'); P.text('HP', 0.65, 0.55, 18, '#F6F7FB', { italic: false });
+      P.band(0, VH + 0.03, '#18161F'); },
+    top(T) { T.fill('#F6F7FB'); for (let i = 0; i < 24; i++) for (let j = 0; j < 3; j++) if ((i + j) % 2) T.rect(i / 24, j / 3, (i + 1) / 24, (j + 1) / 3, '#18161F');
+      T.rect(0.22, 0.2, 0.78, 0.8, '#FF2D3D'); T.text('HYPERPOP', 0.5, 0.5, 64, '#F6F7FB', { stroke: '#18161F' }); },
+  },
+  { // Dagger Lund — NIGHTSHIFT (black shell, jagged orange shards)
+    jacket(P) { P.band(0, 1, '#17141F'); const r = rng(31); for (let i = 0; i < 9; i++) { const u = i / 9 + r() * 0.04, v = 0.2 + r() * 0.5; P.poly([[u, v], [u + 0.03, v + 0.28], [u + 0.05, v + 0.02], [u + 0.035, v + 0.12]], '#FF5A1F'); }
+      P.band(0.9, 0.93, '#FF5A1F'); P.text('NIGHTSHIFT', 0, 0.72, 30, '#F6F7FB', { stroke: '#FF5A1F', lw: 5 }); P.text('NS', 0.64, 0.72, 20, '#FF5A1F', { italic: false }); },
+    top(T) { T.fill('#17141F'); const r = rng(37); for (let i = 0; i < 26; i++) { const u = r(), v = r(); T.poly([[u, v], [u + 0.05, v + 0.5], [u + 0.08, v + 0.05], [u + 0.06, v + 0.25]], '#FF5A1F'); }
+      T.text('NIGHTSHIFT', 0.5, 0.5, 70, '#F6F7FB', { stroke: '#17141F' }); },
+  },
+  { // Kofi Mensah — GOLDROOM (cream parka, chocolate diamond monogram, gold trim)
+    jacket(P) { P.band(0, 1, '#F0E2C4'); for (let i = 0; i < 24; i++) for (let j = 0; j < 7; j++) { const u = (i + (j % 2) * 0.5) / 24, v = 0.14 + j * 0.12; P.poly([[u, v + 0.04], [u + 0.012, v], [u, v - 0.04], [u - 0.012, v]], '#C9B58E'); }
+      P.band(0.6, 0.66, '#5A3A22'); P.band(0.655, 0.665, '#F2C230'); P.band(0, VH + 0.04, '#5A3A22'); P.text('GOLDROOM', 0, 0.78, 32, '#5A3A22', { stroke: '#F2C230', lw: 5 }); P.text('GR', 0.66, 0.5, 22, '#F2C230', { italic: false }); },
+    top(T) { T.fill('#5A3A22'); for (let i = 0; i < 30; i++) for (let j = 0; j < 4; j++) { const u = (i + (j % 2) * 0.5) / 30, v = (j + 0.5) / 4; T.poly([[u, v + 0.1], [u + 0.01, v], [u, v - 0.1], [u - 0.01, v]], '#7A5634'); }
+      T.rect(0, 0.42, 1, 0.58, '#F2C230'); T.text('GOLDROOM', 0.5, 0.5, 58, '#5A3A22', { italic: false }); },
+  },
+  { // Greta Haas — ALPENROSE (red Nordic knit: snowflake + zigzag bands, white bib)
+    jacket(P) { P.band(0, 1, '#C8241F');
+      const zig = (v, c) => { for (let i = 0; i < 48; i++) { const u = i / 48; P.poly([[u, v], [u + 1 / 96, v + 0.035], [u + 1 / 48, v]], c); } };
+      zig(0.78, '#F6F7FB'); zig(0.9, '#F6F7FB'); P.band(0.84, 0.86, '#1D2E6E');
+      for (let i = 0; i < 12; i++) P.star((i + 0.5) / 12, 0.68, 9, '#F6F7FB', 0);
+      P.band(0, 0.42, '#F6F7FB'); P.rect(0.36, 0.42, 0.64, 0.64, '#F6F7FB'); P.text('ALPENROSE', 0.5, 0.52, 18, '#C8241F', { italic: false }); P.text('ALPENROSE', 0, 0.55, 30, '#F6F7FB', { stroke: '#1D2E6E', lw: 5 }); },
+    top(T) { T.fill('#C8241F'); for (let i = 0; i < 16; i++) T.star((i + 0.5) / 16, 0.2, 18, '#F6F7FB'); for (let i = 0; i < 16; i++) T.star((i + 0.5) / 16, 0.8, 18, '#F6F7FB'); T.rect(0, 0.36, 1, 0.64, '#F6F7FB'); T.text('ALPENROSE', 0.5, 0.5, 52, '#C8241F', { italic: false }); },
+  },
+  { // Zed Kowal — ZERO-G (slate shell, diagonal hi-vis tape, utility panels)
+    jacket(P) { P.band(0, 1, '#4A4E5C'); P.rect(0.3, 0.2, 0.46, 0.7, '#3A3D48'); P.poly([[0.55, 0.95], [0.6, 0.95], [0.75, 0.2], [0.7, 0.2]], '#E8FF2A'); P.poly([[-0.05, 0.9], [0.0, 0.9], [0.12, 0.3], [0.07, 0.3]], '#E8FF2A');
+      P.band(0.12 + VH, 0.14 + VH, '#E8FF2A'); P.text('ZERO-G', 0.85, 0.62, 26, '#F6F7FB', { italic: false }); P.text('/// 0G', 0.38, 0.78, 16, '#E8FF2A', { italic: false }); },
+    top(T) { T.fill('#4A4E5C'); T.stripes('#3A3D48', 60, 120, 0.4); T.rect(0, 0.46, 1, 0.54, '#E8FF2A'); T.text('ZERO-G', 0.3, 0.25, 70, '#F6F7FB', { italic: false }); T.text('///', 0.8, 0.75, 70, '#E8FF2A', { italic: false }); },
+  },
+  { // Gunnar Ek — OLD GROWTH (green argyle wool sweater, gold + red diamonds)
+    jacket(P) { P.band(0, 1, '#2F6B4F'); for (let i = 0; i < 8; i++) for (let j = 0; j < 3; j++) { const u = (i + (j % 2) * 0.5) / 8, v = 0.25 + j * 0.2; P.poly([[u, v + 0.1], [u + 0.0625, v], [u, v - 0.1], [u - 0.0625, v]], (i + j) % 2 ? '#F2C230' : '#C8241F'); }
+      P.band(0.9, 1, '#F3EAD8'); P.band(0, VH + 0.05, '#F3EAD8'); P.text('OLD GROWTH', 0, 0.86, 22, '#2F6B4F', { italic: false }); },
+    top(T) { T.fill('#C9A06A'); for (let i = 0; i < 26; i++) T.rect(0, i / 26, 1, i / 26 + 0.012, '#B8905A'); T.rect(0.05, 0.3, 0.95, 0.7, '#2F6B4F'); T.text('OLD GROWTH', 0.5, 0.5, 54, '#F2C230', { italic: false }); T.rect(0.88, 0, 1, 1, '#C8241F'); },
+  },
 ];
+// v8: paint travels with its character; then order the roster players first, rivals after
+CHARS.forEach((c, i) => { c.paint = PAINT[i]; });
+{ const ORD = [0, 1, 2, 4, 6, 9, 10, 11, 12, 3, 5, 7, 8, 13, 14, 15, 16, 17]; const re = ORD.map(i => CHARS[i]); CHARS.length = 0; CHARS.push(...re); }
 const _riderAtlas = {};
 function riderAtlasMat(ci) {
   if (_riderAtlas[ci]) return _riderAtlas[ci];
-  const p = PAINT[ci % PAINT.length];
+  const p = CHARS[ci % CHARS.length].paint;
   const tex = canvasTex(ATL.W, ATL.W, ctx => {
     ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, ATL.W, ATL.W);
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, ATL.W, ATL.JH); ctx.clip(); p.jacket(jacketPainter(ctx)); ctx.restore();
@@ -3316,6 +3833,7 @@ function riderGeos(ci, kind) {
   if (ch.collar === 'high') pb.frus(0.08, 0.095, 0.085, ch.jacket2, 0, NECK + 0.01, 0.004, 14);
   else { pb.frus(0.085, 0.1, 0.06, ch.jacket2 || ch.jacket, 0, NECK, 0.005, 14); pb.tor(0.086, 0.022, ch.jacket2 || ch.jacket, 0, NECK + 0.03, 0.005, PI / 2, 0, 0, TAU, 12); }
   if (ch.hood) { pb.sph(0.13, ch.hoodC || ch.jacket, 0, NECK - 0.03, -0.12, 1.25 * bw, 0.62, 0.7, 10); pb.tor(0.1, 0.03, ch.jacket2, 0, NECK - 0.0, -0.1, PI / 2 + 0.5, 0, 0, TAU, 10); }
+  if (ch.chain) { pb.add(G.tor(0.06, TAU, 20, 5), ch.chain, 0, NECK - 0.07, 0.035, 0.13 * bw, 0.13, 0.11, PI / 2 + 0.55, 0, 0); pb.sph(0.026, ch.chain, 0, NECK - 0.17, frontZ(NECK - 0.17) + 0.012, 1, 1, 0.4, 8); }
   // chest badge: an original mark (diamond + bar) in the signature accent
   if (!bib && !race) { const bz = frontZ(0.36 * bh); pb.sph(0.032, PAL.white, -0.1 * bw, 0.36 * bh, bz - 0.006, 1, 1, 0.35, 8); pb.add(G.box(), g3 || g2, -0.1 * bw, 0.36 * bh, bz + 0.003, 0.03, 0.03, 0.01, 0, 0, PI / 4); }
   if (race) { const bz = frontZ(0.3 * bh); pb.box(0.15, 0.13, 0.012, PAL.white, 0, 0.27 * bh, bz + 0.002); pb.box(0.11, 0.025, 0.014, PAL.ink, 0, 0.29 * bh, bz + 0.004); pb.box(0.07, 0.025, 0.014, g1, 0, 0.25 * bh, bz + 0.004); }
@@ -3377,6 +3895,30 @@ function riderGeos(ci, kind) {
       for (const sx of [-1, 1]) pb.add(G.sph(10), hc, sx * sideX * 0.88, hy - 0.04, 0.02, 0.05, 0.09, 0.07);
       break;
     case 'tufts': for (const sx of [-1, 1]) pb.add(G.sph(8), hc, sx * sideX * 0.95, hy - 0.0, -0.03, 0.04, 0.05, 0.06); break;
+    case 'locs': {   // shoulder-length locs hanging around the back and sides, tips dipped in the accent colour
+      cap(1.05, hc);
+      for (let i = 0; i < 13; i++) { const a = PI * 0.42 + i / 12 * PI * 1.16, sa = Math.sin(a), ca = Math.cos(a);
+        const x0 = sa * sideX * 0.92, z0 = ca * fz * 0.92 - 0.01, len = 0.2 + 0.07 * Math.sin(i * 1.7) + (Math.abs(ca) > 0.6 ? 0.06 : 0);
+        const x1 = x0 + sa * 0.06, z1 = z0 + ca * 0.05 - 0.02, y1 = hy - len;
+        pb.seg([x0, hy + 0.03, z0], [x1, y1 + 0.04, z1], 0.021, i % 3 ? hc : bright(hc, 1.5), 5);
+        pb.seg([x1, y1 + 0.045, z1], [x1 + sa * 0.01, y1, z1], 0.019, ch.hairTip || hc, 5); }
+      break;
+    }
+    case 'pony': {   // high ponytail flicking back
+      cap(1.05, hc);
+      pb.sph(R * 1.0, hc, 0, hy - 0.01, -0.03, hs[0], hs[1] * 0.95, hs[2] * 0.85, 10);
+      pb.tor(0.032, 0.012, ch.hatC || g2, 0, top - 0.01, -R * 0.55, PI / 2 + 0.6, 0, 0, TAU, 10);
+      for (let i = 0; i < 6; i++) { const k = i / 5; pb.sph(0.05 - k * 0.018, hc, Math.sin(k * 2.2) * 0.04, top + 0.03 - k * k * 0.3, -R * 0.75 - k * 0.2, 1, 1.15, 1, 8); }
+      break;
+    }
+    case 'pigtails': {   // two long braids from behind the ears
+      cap(1.05, hc);
+      for (let i = 0; i < 5; i++) pb.sph(0.03, hc, -0.06 + i * 0.03, hy + R * 0.6, fz * 0.8, 1, 1.1, 0.6, 6);
+      for (const sx of [-1, 1]) { let y = hy - 0.03, z = -0.03, x = sx * sideX * 0.98;
+        for (let i = 0; i < 7; i++) { pb.sph(0.032 - i * 0.0012, i % 2 ? bright(hc, 0.85) : hc, x, y, z, 1, 1.25, 1, 6); y -= 0.045; z += 0.004; x += sx * 0.006; }
+        pb.tor(0.02, 0.009, ch.hairTie || g1, x, y + 0.03, z, PI / 2, 0, 0, TAU, 8); pb.cone(0.03, 0.06, hc, x, y - 0.0, z, PI, 0, 0, 6); }
+      break;
+    }
     case 'braid': {
       cap(1.04, hc);
       let y = hy - 0.02, z = -R * 0.95;
@@ -3396,7 +3938,7 @@ function riderGeos(ci, kind) {
     pb.tor(sideX * 1.04, 0.014, mc, 0, hy - 0.005, -0.01, PI / 2 + 0.25, 0, 0, TAU, 14);
   } else if (ch.mask === 'gaiter') {
     const mc = ch.maskC;
-    pb.add(OPEN(0.94, 14), (x, y, z) => _cc(mc, ch.hatC2 || mc, 0.55 - y), 0, hy - R * 0.62, 0.008, sideX * 1.07, R * 1.25, fz * 1.06);
+    pb.add(OPEN(0.94, 14), (x, y, z) => _cc(mc, ch.maskC2 || ch.hatC2 || mc, 0.55 - y), 0, hy - R * 0.62, 0.008, sideX * 1.07, R * 1.25, fz * 1.06);
     pb.add(G.tor(0.1, TAU, 16, 6), mc, 0, hy - 0.005, 0.008, sideX * 1.04, fz * 1.02, 0.4, PI / 2, 0, 0);
   }
   // headwear
@@ -3441,6 +3983,45 @@ function riderGeos(ci, kind) {
       break;
     }
     case 'band': pb.add(OPEN(1, 14), ch.hatC, 0, hy + R * 0.45, -0.004, sideX * 1.1, 0.045, fz * 1.1); break;
+    case 'cap': {   // five-panel cap worn backwards: crown, contrast button + panel seam, brim to the back, snapback strap gap at the front
+      const c1 = ch.hatC, c2 = ch.hatC2;
+      pb.add(G.hemi(14), (x, y, z) => (Math.abs(x) < 0.05 && z < 0 ? c2 : c1), 0, hy + 0.025, -0.006, sideX * 1.09, R * hs[1] * 1.02, fz * 1.09);
+      pb.add(OPEN(1, 14), c1, 0, hy + 0.03, -0.006, sideX * 1.1, 0.035, fz * 1.1);
+      pb.add(G.cyl(14), c1, 0, hy + 0.035, -fz * 1.08 - 0.07, 0.11, 0.012, 0.09, -0.12, 0, 0);
+      pb.box(0.12, 0.014, 0.01, c2, 0, hy + 0.03, -fz * 1.08 - 0.155, -0.12, 0, 0);
+      pb.sph(0.016, c2, 0, top + 0.02, -0.006, 1, 0.6, 1, 6);
+      pb.box(0.06, 0.03, 0.012, ch.skin, 0, hy + 0.04, fz * 1.08);
+      break;
+    }
+    case 'moto': {   // open-face moto helmet: tall shell, racing stripe, ear flanks, peak visor
+      const c1 = ch.hatC, c2 = ch.hatC2;
+      const stripe = (x, y, z) => (Math.abs(x) < 0.05 ? c2 : Math.abs(Math.abs(x) - 0.085) < 0.016 ? '#6B3A1F' : c1);
+      pb.add(G.hemi(16), stripe, 0, hy + 0.035, -0.012, sideX * 1.26, R * hs[1] * 1.22, fz * 1.28);
+      pb.add(G.sph(12), (x, y, z) => (y < -0.55 ? '#18161F' : c1), 0, hy - 0.0, -R * 0.45, sideX * 1.24, R * 1.0, R * 0.95);
+      for (const sx of [-1, 1]) pb.add(G.sph(10), (x, y, z) => (z > 0.5 ? '#18161F' : c1), sx * sideX * 1.1, hy - 0.04, -0.03, 0.05, R * 0.78, R * 0.75);
+      pb.add(G.box(), c2, 0, hy + R * 0.95, fz * 1.28 + 0.035, 0.24, 0.014, 0.12, 0.3, 0, 0);
+      break;
+    }
+    case 'pompom': {   // striped beanie with a giant fuzzy pompom
+      const c1 = ch.hatC, c2 = ch.hatC2;
+      pb.add(G.hemi(14), (x, y, z) => (((y * 30 | 0) % 2) ? c1 : c2), 0, hy + 0.03, -0.004, sideX * 1.12, R * hs[1] * 1.2, fz * 1.12);
+      pb.add(OPEN(1, 14), c1, 0, hy + 0.04, -0.004, sideX * 1.17, 0.07, fz * 1.17);
+      pb.add(G.sph(12), (x, y, z) => (vnoise3(x * 9, y * 9, z * 9) > 0.55 ? c2 : c1), 0, top + 0.1, -0.01, 0.095, 0.09, 0.095);
+      break;
+    }
+    case 'earflap': case 'aviator': {   // trapper / aviator: crown, fur or fleece lining at the brim, ear flaps with ties
+      const c1 = ch.hatC, c2 = ch.hatC2, av = ch.hat === 'aviator';
+      pb.add(G.hemi(14), (x, y, z) => (av && Math.abs(x) < 0.012 ? bright(c1, 0.75) : c1), 0, hy + 0.01, -0.006, sideX * 1.12, R * hs[1] * 1.14, fz * 1.12);
+      const fur = (x, y, z) => (vnoise3(x * 40, y * 40, z * 40) > 0.5 ? c2 : bright(c2, 0.88));
+      if (!av) pb.add(G.tor(0.18, TAU, 18, 6), fur, 0, hy + 0.03, -0.006, sideX * 1.12, fz * 1.12, 0.3, PI / 2, 0, 0);
+      for (const sx of [-1, 1]) {
+        pb.add(G.sph(10), c1, sx * sideX * 1.06, hy - 0.05, -0.01, 0.04, R * (av ? 0.7 : 0.85), R * 0.75);
+        pb.add(G.sph(8), fur, sx * sideX * 1.0, hy - 0.05, -0.01, 0.03, R * (av ? 0.62 : 0.78), R * 0.66);
+        pb.seg([sx * sideX * 1.04, hy - 0.05 - R * 0.7, 0.01], [sx * sideX * 0.7, hy - 0.05 - R * 1.25, 0.06], 0.008, av ? '#3A2414' : c2, 4);
+      }
+      if (!av) pb.sph(0.05, fur, 0, top + 0.035, -0.01, 1, 0.9, 1, 8);
+      break;
+    }
     case 'hood': {   // hood up: shell around the head with a face opening, contrast lining at the rim, drawstrings
       const c1 = ch.hatC, c2 = ch.hatC2;
       const hg = new T.SphereGeometry(1, 14, 9, PI / 2 + 0.95, TAU - 1.9, 0, PI * 0.78);
@@ -3448,6 +4029,7 @@ function riderGeos(ci, kind) {
       pb.add(G.tor(0.12, TAU, 18, 6), c2, 0, hy + 0.0, fz * 0.88, sideX * 0.88, R * 1.08, 0.04, 0, 0, 0);
       for (const sx of [-1, 1]) pb.seg([sx * 0.04, hy - R * 0.9, fz * 0.9], [sx * 0.05, hy - R * 1.6, fz * 1.0], 0.007, PAL.white, 4);
       pb.sph(R * 0.9, c1, 0, hy - R * 0.4, -R * 1.05, 1.15, 0.8, 0.7, 10);
+      if (ch.fur) { const fc = ch.fur; pb.add(G.tor(0.2, TAU, 18, 7), (x, y, z) => (vnoise3(x * 30, y * 30, z * 30) > 0.5 ? fc : bright(fc, 0.82)), 0, hy + 0.0, fz * 0.92, sideX * 0.98, R * 1.14, 0.09, 0, 0, 0); }
       break;
     }
   }
@@ -3460,8 +4042,8 @@ function riderGeos(ci, kind) {
     const [lt, lb] = ch.lens, fc = ch.frameC || PAL.ink;
     const lensF = hgt => (x, y, z) => { const k = 0.5 - y / hgt; const s = (x * 3 + y * 9 + 10) % 1; return s < 0.1 ? new T.Color(1.5, 1.5, 1.5) : _cc(lt, lb, k * 1.3 - 0.15).multiplyScalar(1.12); };
     const shades = ch.goggles === 'shades', up = ch.goggles === 'fore';
-    const gr = (ch.hat === 'aero' || ch.hat === 'helmet' ? fz * 1.18 : up ? fz * (ch.hat === 'slouch' ? 1.06 : 0.96) : fz * 1.06), gh = shades ? 0.045 : up ? 0.056 : 0.062, arc = shades ? 1.9 : up ? 1.9 : 2.1;
-    const gy = up ? hy + R * 0.58 : hy + 0.012;
+    const gr = (ch.hat === 'aero' || ch.hat === 'helmet' ? fz * 1.18 : ch.hat === 'moto' ? fz * 1.28 : up ? fz * (ch.hat === 'slouch' || ch.hat === 'aviator' || ch.hat === 'cap' ? 1.1 : 0.96) : fz * 1.06), gh = shades ? 0.045 : up ? 0.056 : 0.062, arc = shades ? 1.9 : up ? 1.9 : 2.1;
+    const gy = up ? hy + R * (ch.hat === 'moto' ? 0.72 : 0.58) : hy + 0.012;
     const tilt = up ? -0.5 : 0;
     const fr = arcBand(gr + 0.004, gh + 0.016, arc + 0.16, 12, 1); prep(fr);
     pb.add(fr, fc, 0, gy, 0, 1, 1, 1, tilt, 0, 0);
@@ -3827,5 +4409,6 @@ window.ART = {
   setLineWidth(px) { if (st.postMat) st.postMat.uniforms.uThick.value = px; },
   setFog,
   get time() { return st.time; },
+  get stats() { return st.stats; },   // v8: draw calls / triangles of the last colour pass
 };
 })();
