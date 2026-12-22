@@ -26,7 +26,7 @@ const MAPX = window.MAP || {};
 
 // ---------------------------------------------------------------- save
 const SAVE_KEY = 'peakTour.v6', OLD_KEYS = ['clownPeakTour.v1'];
-const SET_DEFAULT = { station: 'house', hud: true, tilt: true, sens: 1, neutral: 0, cal: false, night: false, music: 0.8, sfx: 0.9, quality: '' };
+const SET_DEFAULT = { station: 'house', hud: true, tilt: true, sens: 0.58, neutral: 0, cal: false, night: false, music: 0.8, sfx: 0.9, quality: '' };
 const save = { medals: {}, best: {}, rider: 0, ride: 'board', muted: false, seenHelp: false, picked: false, total: 0, set: {}, v: 6 };
 try {
   let raw = localStorage.getItem(SAVE_KEY), old = false;
@@ -46,8 +46,8 @@ if (save.ride === 'bike') save.ride = 'ski';
 if (!RIDES.includes(save.ride)) save.ride = 'board';
 save.set = Object.assign({}, SET_DEFAULT, save.set && typeof save.set === 'object' ? save.set : {});
 const SET = save.set;
-SET.sens = clamp(+SET.sens || 1, 0.4, 2.2); SET.music = clamp(SET.music == null ? 0.8 : +SET.music, 0, 1); SET.sfx = clamp(SET.sfx == null ? 0.9 : +SET.sfx, 0, 1);
-SET.hud = SET.hud !== false; if (!save.houseV11) { save.houseV11 = 1; SET.station = 'house'; } // v11: the radio starts on the house station
+SET.sens = clamp(+SET.sens || SET_DEFAULT.sens, 0.4, 2.2); SET.music = clamp(SET.music == null ? 0.8 : +SET.music, 0, 1); SET.sfx = clamp(SET.sfx == null ? 0.9 : +SET.sfx, 0, 1);
+SET.hud = SET.hud !== false; if (!save.tiltV12) { save.tiltV12 = 1; SET.sens = SET_DEFAULT.sens; } // v12: tilt starts at 10% on the slider if (!save.houseV11) { save.houseV11 = 1; SET.station = 'house'; } // v11: the radio starts on the house station
 SET.neutral = clamp(+SET.neutral || 0, -60, 60); SET.night = !!SET.night; SET.tilt = SET.tilt !== false; SET.cal = !!SET.cal;
 if (save.muted) { save.muted = false; SET.music = 0; SET.sfx = 0; } // v4 mute -> volumes
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { } }
@@ -792,7 +792,8 @@ const TUNE = {
   glueWall: 70,         // ...on wall rides, in tunnels and on the run-in to a mega kicker
   spring: 0.12, springMax: 1, // share of the load squeezed into your legs on the way up that kicks back off the top (m/s cap)
   bounce: 0.2, bounceMin: 6, bounceMax: 1.7, // hard landings rebound (share of the impact over the minimum, m/s cap)
-  hopSteer: 0.9,        // rad/s of steering while skipping over bumps (big airs keep 0.3)
+  hopSteer: 0.9,        // rad/s of steering while skipping over bumps
+  airSteer: 0.5, airSteerSpin: 0.35, // ...in proper airs, and while a touch drag is also spinning you (or on a mega send)
   lipPop: 1.8,          // a well-timed pop on a kicker lip adds up to this much climb (scaled by charge)
   lipWindow: 0.14,      // s around the lip that counts as a PERFECT POP
   // -- air
@@ -813,7 +814,7 @@ const TUNE = {
   monsterCost: 0.3, monsterPts: 2500,
   nearMiss: { d: 1.4, v: 20, boost: 0.035, pts: 50 },
 };
-const G_ACC = 15.5, G_AIR = 10.4, G_LIP = 12, G_HOP = 15; // G_LIP: rolling off a kicker without jumping. G_AIR: jumps and kickers hang a little. G_HOP: airs you didn't ask for come straight back down
+const G_ACC = 15.5, G_AIR = 12, G_LIP = 12, G_HOP = 15; // G_LIP: rolling off a kicker without jumping. G_AIR: jumps and mega kickers (v12: back to the v10 value). G_HOP: airs you didn't ask for come straight back down
 const VMAX = 150 / 3.6, VBOOST = 170 / 3.6; // top speeds (m/s): 150 km/h, 170 km/h boosting
 const LIP_VY = 2.0;   // leaving the ground while rising faster than this = a real lip
 const KICK_VY = 8.6;  // normal kickers: take-off vertical speed cap
@@ -1301,8 +1302,8 @@ function stepAir(dt) {
   if (!wantGrab && !mon) P.grabbing = false;
   P.grab = damp(P.grab, P.grabbing ? 1 : 0, 14, dt);
   if (P.grabbing) P.grabT += dt;
-  // tiny air control: lean the flight path with steer when not spinning (only a little)
-  if (!ax && Math.abs(ctl.steer) > 0.1) { const hs = Math.hypot(P.vel.x, P.vel.z); if (hs > 1) { const ys = ctl.steer * (P.hop ? TUNE.hopSteer : 0.3) * dt, yaw = Math.atan2(P.vel.x, P.vel.z) - ys; P.vel.x = Math.sin(yaw) * hs; P.vel.z = Math.cos(yaw) * hs; P.heading -= ys; } }
+  // v12 air steering: bend the flight path a little with tilt / drag / keys, tricks or not
+  if (Math.abs(ctl.steer) > 0.05) { const hs = Math.hypot(P.vel.x, P.vel.z); if (hs > 1) { const ys = ctl.steer * (P.hop ? TUNE.hopSteer : P.mega || (ax && !Tilt.active) ? TUNE.airSteerSpin : TUNE.airSteer) * dt, yaw = Math.atan2(P.vel.x, P.vel.z) - ys; P.vel.x = Math.sin(yaw) * hs; P.vel.z = Math.cos(yaw) * hs; P.heading -= ys; } }
   if (P.hop) P.steerF = damp(P.steerF, ctl.steer, 8, dt);
   if (railCand.length) airRailMagnet(dt);
   P.pos.addScaledVector(P.vel, dt);
@@ -3464,7 +3465,7 @@ const UI = (() => {
         <div class="rd-grid"></div>
         <div class="cp-set"><div class="lab"><b>TILT STEERING</b><span>tip the phone to carve · touch = tuck, jump &amp; spins</span></div><div class="cp-tog t-tilt"><i></i></div></div>
         <div class="cp-tiltnote" style="display:none"></div>
-        <div class="cp-set s-tiltx"><div class="lab"><b>TILT SENSITIVITY</b><input class="cp-range r-sens" type="range" min="0.4" max="2.2" step="0.05"></div><button class="cp-btn cream small b-cal" style="flex:0 0 auto;font-size:14px;padding:6px 10px">RE-CENTRE</button></div>
+        <div class="cp-set s-tiltx"><div class="lab"><b>TILT SENSITIVITY <i class="sv" style="font-style:normal;opacity:.6"></i></b><input class="cp-range r-sens" type="range" min="0.4" max="2.2" step="0.018"></div><button class="cp-btn cream small b-cal" style="flex:0 0 auto;font-size:14px;padding:6px 10px">RE-CENTRE</button></div>
         <div class="cp-set"><div class="lab"><b>NIGHT MODE</b><span>moon up · the lights come on across the mountain</span></div><div class="cp-tog t-night"><i></i></div></div>
         <div class="cp-set"><div class="lab"><b>MUSIC</b><input class="cp-range r-music" type="range" min="0" max="1" step="0.05"></div></div>
         <div class="cp-set"><div class="lab"><b>SOUND FX</b><input class="cp-range r-sfx" type="range" min="0" max="1" step="0.05"></div></div>
@@ -3484,8 +3485,9 @@ const UI = (() => {
     };
     drawRadio(); setTimeout(() => { if (s.classList.contains('show')) drawRadio(); }, 900);
     on(s, '.b-skip', () => { Music.next(); toast('Next song…'); });
+    const showSens = () => { $('.sv', s).textContent = Math.round((rs.value - rs.min) / (rs.max - rs.min) * 100) + '%'; };
     const setP = r => r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%');
-    rs.value = SET.sens; rm.value = SET.music; rf.value = SET.sfx; [rs, rm, rf].forEach(setP);
+    rs.value = SET.sens; rm.value = SET.music; rf.value = SET.sfx; [rs, rm, rf].forEach(setP); showSens();
     const refresh = () => {
       tTilt.classList.toggle('on', !!SET.tilt); tNight.classList.toggle('on', !!SET.night); tHud.classList.toggle('on', SET.hud);
       const live = Tilt.active, note = Tilt.note(), ne = $('.cp-tiltnote', s);
@@ -3505,7 +3507,7 @@ const UI = (() => {
     const iv = setInterval(() => { if (!s.classList.contains('show') || s.dataset.id !== 'settings') { clearInterval(iv); return; } refresh(); }, 400);
     tHud.addEventListener('click', e => { e.stopPropagation(); Sound.start(); Sound.sfx.click(); SET.hud = !SET.hud; persist(); refresh(); });
     tNight.addEventListener('click', e => { e.stopPropagation(); Sound.start(); Sound.sfx.click(); Settings.setNight(!SET.night); refresh(); });
-    rs.addEventListener('input', () => { SET.sens = +rs.value; setP(rs); persist(); });
+    rs.addEventListener('input', () => { SET.sens = +rs.value; setP(rs); showSens(); persist(); });
     rm.addEventListener('input', () => { SET.music = +rm.value; setP(rm); persist(); Sound.start(); Sound.setVolumes(); });
     rf.addEventListener('input', () => { SET.sfx = +rf.value; setP(rf); persist(); Sound.start(); Sound.setVolumes(); });
     rf.addEventListener('change', () => Sound.sfx.click());
