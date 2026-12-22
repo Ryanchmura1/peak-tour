@@ -40,7 +40,7 @@ const STATIONS = ALL_STATIONS.filter(s => s.songs.length);
 const ST = {}; STATIONS.forEach(s => { ST[s.id] = s; });
 const SONGS = []; STATIONS.forEach(s => s.songs.forEach(t => SONGS.push(t)));
 const BY = {}; SONGS.forEach(t => { BY[t.id] = t; });
-const DEFAULT_STATION = 'rock';
+const DEFAULT_STATION = 'house';
 
 let AC = null, G = null, decks = [], cur = null, timer = 0, wantVol = 0.8, wantK = 0.6, wantNight = false, wantId = null;
 let userPaused = false, hidden = false, air = false, cdT = 0, needGesture = false, base = 'music/', started = false;

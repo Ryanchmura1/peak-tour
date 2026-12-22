@@ -26,7 +26,7 @@ const MAPX = window.MAP || {};
 
 // ---------------------------------------------------------------- save
 const SAVE_KEY = 'peakTour.v6', OLD_KEYS = ['clownPeakTour.v1'];
-const SET_DEFAULT = { station: '', tilt: true, sens: 1, neutral: 0, cal: false, night: false, music: 0.8, sfx: 0.9, quality: '' };
+const SET_DEFAULT = { station: 'house', hud: true, tilt: true, sens: 1, neutral: 0, cal: false, night: false, music: 0.8, sfx: 0.9, quality: '' };
 const save = { medals: {}, best: {}, rider: 0, ride: 'board', muted: false, seenHelp: false, picked: false, total: 0, set: {}, v: 6 };
 try {
   let raw = localStorage.getItem(SAVE_KEY), old = false;
@@ -47,6 +47,7 @@ if (!RIDES.includes(save.ride)) save.ride = 'board';
 save.set = Object.assign({}, SET_DEFAULT, save.set && typeof save.set === 'object' ? save.set : {});
 const SET = save.set;
 SET.sens = clamp(+SET.sens || 1, 0.4, 2.2); SET.music = clamp(SET.music == null ? 0.8 : +SET.music, 0, 1); SET.sfx = clamp(SET.sfx == null ? 0.9 : +SET.sfx, 0, 1);
+SET.hud = SET.hud !== false; if (!save.houseV11) { save.houseV11 = 1; SET.station = 'house'; } // v11: the radio starts on the house station
 SET.neutral = clamp(+SET.neutral || 0, -60, 60); SET.night = !!SET.night; SET.tilt = SET.tilt !== false; SET.cal = !!SET.cal;
 if (save.muted) { save.muted = false; SET.music = 0; SET.sfx = 0; } // v4 mute -> volumes
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { } }
@@ -782,15 +783,15 @@ const TUNE = {
   // -- jump charge (hold = crouch, release = pop)
   chargeT: 0.5,         // s of crouch for a full charge
   // v10: jumping is a deliberate move (bumps throw you on their own now), so it hits harder and needs a real crouch first
-  popBase: 4.4, popCharge: 4.4,  // pop speed (m/s) = base + charge * this (x ride pop x rider air stat)
+  popBase: 4.5, popCharge: 4.5,  // pop speed (m/s) = base + charge * this (x ride pop x rider air stat)
   chargeMin: 0.2,       // letting go below this much charge does nothing (no accidental jumps)
   chargeCarve: 0.45,    // touch steering: dragging further than this is carving, not crouching, so the charge drains
   // -- v10 contact with the snow: you are only held down by gravity plus a little leg. Anything sharper throws you.
-  glue: 1.5,            // m/s^2 of leg absorption when riding relaxed
-  glueTuck: 15,         // ...when crouched and straight: soak bumps up on purpose
+  glue: 11,             // m/s^2 of leg absorption when riding relaxed: only a proper bump at speed throws you
+  glueTuck: 30,         // ...when crouched and straight: soak bumps up on purpose
   glueWall: 70,         // ...on wall rides, in tunnels and on the run-in to a mega kicker
-  spring: 0.3, springMax: 2.6, // share of the load squeezed into your legs on the way up that kicks back off the top (m/s cap)
-  bounce: 0.3, bounceMin: 3.5, bounceMax: 3.2, // hard landings rebound (share of the impact over the minimum, m/s cap)
+  spring: 0.12, springMax: 1, // share of the load squeezed into your legs on the way up that kicks back off the top (m/s cap)
+  bounce: 0.2, bounceMin: 6, bounceMax: 1.7, // hard landings rebound (share of the impact over the minimum, m/s cap)
   hopSteer: 0.9,        // rad/s of steering while skipping over bumps (big airs keep 0.3)
   lipPop: 1.8,          // a well-timed pop on a kicker lip adds up to this much climb (scaled by charge)
   lipWindow: 0.14,      // s around the lip that counts as a PERFECT POP
@@ -812,7 +813,7 @@ const TUNE = {
   monsterCost: 0.3, monsterPts: 2500,
   nearMiss: { d: 1.4, v: 20, boost: 0.035, pts: 50 },
 };
-const G_ACC = 15.5, G_AIR = 12;
+const G_ACC = 15.5, G_AIR = 10.4, G_LIP = 12, G_HOP = 15; // G_LIP: rolling off a kicker without jumping. G_AIR: jumps and kickers hang a little. G_HOP: airs you didn't ask for come straight back down
 const VMAX = 150 / 3.6, VBOOST = 170 / 3.6; // top speeds (m/s): 150 km/h, 170 km/h boosting
 const LIP_VY = 2.0;   // leaving the ground while rising faster than this = a real lip
 const KICK_VY = 8.6;  // normal kickers: take-off vertical speed cap
@@ -851,7 +852,7 @@ const P = {
   // v9 SSX handling: hard carve / tuck flags, pre-wind, committed spin goals, monster trick, hype (magenta meter)
   hard: false, tuck: false, prewind: 0, spinGoal: null, flipGoal: null, spinKeep: 0, flipKeep: 0, monster: null, monsterDone: null, hypeT: 0, nearT: 0,
   // v10: jump charge, natural hops (thrown by a bump / bounce, not a jump), leg load, two-finger tricks
-  charge: 0, hop: false, load: 0, bounceN: 0, groundT: 0, roll: 0, duo: null, duoLog: [], duoBuf: '', duoBufT: 0, carveIn: false, duoHalves: 0, duoFlips: 0,
+  charge: 0, hop: false, load: 0, bounceN: 0, groundT: 0, roll: 0, duo: null, duoLog: [], duoBuf: '', duoBufT: 0, carveIn: false, g: G_AIR, duoHalves: 0, duoFlips: 0,
   wall: null, wallCD: 0, gStyle: 0, gYaw: 0, gSwapT: 0, grindLen: 0, grindSegs: 1, grindBend: 0, grindKind: 'rail', grindRainbow: false, grindUp: false, takeDir: null, takeLip: null, takeLipSlope: 0, twT: 0,
 };
 function clearSwitch() { P.sw = false; P.swOff = 0; P.swT = 0; P.swTake = false; }
@@ -980,7 +981,7 @@ function megaSend(m) {
   const vy = Math.min(P.vel.y, c.vy), vh = clamp(c.vh, hs * 0.65, hs * 1.25);
   const lat = P.vel.x * m.hz - P.vel.z * m.hx; // keep a little sideways drift
   P.vel.set(m.hx * vh + m.hz * lat * 0.5, vy, m.hz * vh - m.hx * lat * 0.5);
-  P.kick = 1; P.kickT = G.sim; P.mega = m;
+  P.kick = 1; P.kickT = G.sim; P.mega = m; P.g = G_AIR;
   Sound.sfx.pop(1); FX.puffBurst(P.pos, SPRAY[P.surface], 14); FX.shake(0.2);
   UI.trick('', 'SEND IT!', 0, 0);
   return true;
@@ -1008,13 +1009,17 @@ function takeoff() { // just left the ground: classify the lip and shape the lau
   const m = W.megas.length && P.vel.y > 0 ? megaAt(x, z, 14) : null;
   if (m && megaSend(m)) return;
   if (wall) { if (P.vel.y > PIPE_VY) P.vel.y = PIPE_VY; return; }
+  if (P.hop && P.leaveWhy === 'crest') { // legs follow the slope away: keep only part of the angle between your path and the snow ahead
+    const u = P.vel.x / (hs || 1), w = P.vel.z / (hs || 1), a = Math.atan2(W.height(x + u * 9, z + w * 9) - W.height(x, z), 9), p = Math.atan2(P.vel.y, hs);
+    if (p > a) setPitch(lerp(a, p, 0.6));
+  }
   if (!lip && P.vel.y < LIP_VY) return; // rolled off a drop or cliff: you just fall
   // a normal kicker: about 1-2 s of air. Cap the climb, and the angle over the landing so steep landings don't turn
   // a small kicker into a flight across the mountain
   const sp = P.vel.length(), H2 = Math.hypot(P.vel.x, P.vel.z) || 1, ux = P.vel.x / H2, uz = P.vel.z / H2;
   const sl = (W.height(x + ux * 22, z + uz * 22) - W.height(x, z)) / 22; // landing slope (negative = downhill)
   const beta = Math.atan(-sl), pitch = Math.atan2(P.vel.y, H2);
-  const maxRel = Math.asin(clamp(1.9 * G_AIR * Math.cos(beta) / (2 * Math.max(sp, 1)), 0.06, 0.5)) * (P.popped ? 1.15 : 1) * RP.air;
+  const maxRel = Math.asin(clamp((P.hop ? 1 : P.popped ? 1.9 : 1.6) * P.g * Math.cos(beta) / (2 * Math.max(sp, 1)), 0.03, 0.5)) * (P.popped ? 1.18 : 1) * RP.air;
   if (pitch + beta > maxRel) setPitch(maxRel - beta);
   // v9: a charged pop right on the lip sends you higher (SSX jump charge). Still capped: normal kickers stay ~1-2 s.
   const lipBonus = P.popped && lip ? TUNE.lipPop * (0.35 + 0.65 * P.pre) : 0;
@@ -1027,7 +1032,7 @@ function takeoff() { // just left the ground: classify the lip and shape the lau
   }
 }
 function launch(hop) { // hop: thrown by the terrain (bump, bounce), not a jump. Steering carries on and no spin starts by accident
-  P.hop = !!hop; P.carveIn = false; clearDuo(); P.load = 0; 
+  P.hop = !!hop; P.g = hop ? G_HOP : G_LIP; P.carveIn = false; clearDuo(); P.load = 0; 
   P.kick = 0; P.mega = null; P.slowmoDone = false; P.apexDone = false;
   P.grounded = false; P.airT = 0; P.spin = 0; P.flip = 0; P.spinRate = 0; P.flipRate = 0; P.grabT = 0; P.grabNames.length = 0; P.grabbing = false;
   P.maxAbove = 0; if (!hop) reAnchor(); P.airPress = !ctl.hold; P.popped = false; P.poleT = 0;
@@ -1085,7 +1090,7 @@ function shouldLeave(drop, ns, h, dt) {
   const need = hs * hs * ypp / Math.sqrt(1 + yp * yp); // centripetal accel needed to follow the surface
   P.leaveInfo = { need: Math.round(need), ang0: Math.round(Math.atan((h - hb) / Lb) * 57.3), ang1: Math.round(Math.atan((hf - h) / Lb) * 57.3), v: Math.round(hs), Lb: +Lb.toFixed(1) };
   const T = TUNE, held = P.onWall || P.twT > 0.1 || tunnelAt(P.pos.x, P.pos.z) || (W.megas.length && megaAt(P.pos.x, P.pos.z, 60));
-  return need > G_AIR * n.y + (held ? T.glueWall : P.tuck ? T.glueTuck : T.glue); // v10: gravity (and your legs) are all that hold you down
+  return need > G_HOP * n.y + (held ? T.glueWall : P.tuck ? T.glueTuck : T.glue); // v10: gravity (and your legs) are all that hold you down
 }
 function stepGround(dt) {
   const n = P.n, K = RP.k;
@@ -1107,7 +1112,7 @@ function stepGround(dt) {
     const pv = (TUNE.popBase + TUNE.popCharge * pre) * RP.air * K.pop * (sf === 1 ? K.powder : 1);
     P.vel.addScaledVector(n, pv * 0.75); P.vel.y += pv * 0.3;
     const pw = P.prewind;
-    launch(); P.pos.y += 0.05; P.popCD = 0.25; P.pre = pre; P.popped = true; P.leaveWhy = 'pop';
+    launch(); P.pos.y += 0.05; P.popCD = 0.25; P.pre = pre; P.popped = true; P.g = G_AIR; P.leaveWhy = 'pop';
     takeoff();
     if (pw) { P.spinRate = -pw * K.spin * RP.trk * TUNE.prewind; P.spinKeep = Math.abs(P.spinRate); P.spinGoal = -pw * TAU; P.prewind = 0; }
     Sound.sfx.pop(pre); FX.puffBurst(P.pos, SPRAY[sf], 5 + pre * 6);
@@ -1199,7 +1204,7 @@ function timeToGround() { // seconds until we meet the snow again: flies the arc
   // assume flat ground under you, which on a steep run called a 2 s air "too low")
   const vx = P.vel.x, vy = P.vel.y, vz = P.vel.z, H = 0.1; let g0 = P.above;
   for (let t = H; t < 4; t += H) {
-    const g = P.pos.y + vy * t - 0.5 * G_AIR * t * t - W.height(P.pos.x + vx * t, P.pos.z + vz * t);
+    const g = P.pos.y + vy * t - 0.5 * P.g * t * t - W.height(P.pos.x + vx * t, P.pos.z + vz * t);
     if (g <= 0) return t - H + H * clamp(g0 / Math.max(g0 - g, 1e-4), 0, 1);
     g0 = g;
   }
@@ -1262,10 +1267,10 @@ function stepAir(dt) {
       P.vel.y = Math.min(P.vel.y + add, KICK_VY * RP.air + TUNE.lipPop);
       if (P.airT < TUNE.lipWindow && pre > 0.6) { UI.trick('', 'PERFECT POP!', 0, 0); P.boost = clamp(P.boost + 0.03, 0, 1); }
     } else if (!P.mega) P.vel.y = Math.max(P.vel.y, Math.min(P.vel.y + pv, KICK_VY + 1.5));
-    P.popped = true; P.hop = false; P.charge = 0; reAnchor(); P.popCD = 0.25; P.airPress = true; P.pre = pre; Sound.sfx.pop(pre);
+    P.popped = true; P.hop = false; P.g = G_AIR; P.charge = 0; reAnchor(); P.popCD = 0.25; P.airPress = true; P.pre = pre; Sound.sfx.pop(pre);
   }
   P.airT += dt;
-  P.vel.y -= G_AIR * dt; // plain gravity
+  P.vel.y -= P.g * dt; // plain gravity
   const sp = P.vel.length(); P.vel.multiplyScalar(1 - 0.0005 * sp * dt);
   const trk = RP.trk;
   const tGround = timeToGround(); // ballistic time to touchdown (terrain under you)
@@ -1291,7 +1296,7 @@ function stepAir(dt) {
   // grab: hold still in the air
   if (!ctl.hold) P.airPress = true;
   const wantGrab = !mon && ((ctl.hold && P.airPress && ctl.still && !ax && !ay && P.airT > 0.12) || ctl.grabKey);
-  if (ctl.hold && !P.airPress && P.vel.y < 4) P.vel.y -= G_AIR * 0.3 * dt; // still holding from the ground: dive (Tiny Wings)
+  if (ctl.hold && !P.airPress && P.vel.y < 4) P.vel.y -= P.g * 0.3 * dt; // still holding from the ground: dive (Tiny Wings)
   if (wantGrab && !P.grabbing) { P.grabbing = true; P.grabStyle = (P.grabStyle + 1) % 4; P.grabNames.push(GRABS[RP.kind][P.grabStyle]); }
   if (!wantGrab && !mon) P.grabbing = false;
   P.grab = damp(P.grab, P.grabbing ? 1 : 0, 14, dt);
@@ -1309,7 +1314,7 @@ function stepAir(dt) {
   if (!P.slowmoDone && P.mega && P.airT > 0.7 && P.vel.y < 1 && (Math.abs(P.spinRate) > 3 || Math.abs(P.flipRate) > 3) && (P.combo.n >= 2 || Math.abs(P.spin) > TAU || Math.abs(P.flip) > PI) && G.sim - (G.lastSlow || -99) > 30) {
     P.slowmoDone = true; G.lastSlow = G.sim; FX.slowmo(0.45); UI.flash(); Sound.sfx.huge();
   }
-  if (!P.apexDone && P.above > 10 && P.vel.y < 0) { P.apexDone = true; UI.trick('', 'BIG AIR ' + Math.round(P.above) + ' M', 0, 0); }
+  if (!P.apexDone && P.above > 10 && P.vel.y < 0) P.apexDone = true;
   if (P.pos.y <= h) land(h);
 }
 function land(h) {
@@ -1321,7 +1326,7 @@ function land(h) {
   // what you spun by hand, on top of any two-finger tricks (those are scored on their own)
   const flips = Math.abs(Math.round(P.flip / TAU) - P.duoFlips), halves = Math.abs(Math.round(tgt / PI) - P.duoHalves);
   const didTrick = halves > 0 || flips > 0 || P.grabT > 0.2 || !!P.duo || P.duoLog.length > 0;
-  P.groundT = 0; P.charge = ctl.hold && P.airPress ? -0.5 : ctl.hold ? P.charge : 0; // a finger put down in the air isn't a crouch yet
+  P.groundT = 0; P.charge = ctl.hold && P.airPress && !(P.airT < 0.8 && (P.leaveWhy === 'crest' || P.leaveWhy === 'bounce')) ? -0.5 : ctl.hold ? P.charge : 0; // a finger put down in the air isn't a crouch yet
   P.lastAir = { info: P.leaveInfo, why: P.leaveWhy, x: Math.round(P.pos.x), z: Math.round(P.pos.z), t: P.airT, h: P.maxY - P.takeoffY, above: P.maxAbove, mega: P.mega ? P.mega.name : '', u: P.mega ? (P.pos.x - P.mega.x) * P.mega.hx + (P.pos.z - P.mega.z) * P.mega.hz : 0 };
   if (P.hop && !didTrick && P.airT >= 0.22 && P.airT < 0.8) { // v10: came off a bump and back down. No callout, just a thump (and maybe a skip)
     P.vel.addScaledVector(n, -vn); P.vel.setLength(sp * (1 - 0.12 * clamp(impact - 0.15, 0, 1))); P.grounded = true; P.spin = P.flip = 0;
@@ -1403,7 +1408,6 @@ function startDuo(key, tLeft) { // true = the gesture is used up
     s0, f0, s1: sB + D.sp * PI, f1: fB + D.fl * TAU, r1: D.ro * TAU };
   P.hop = false; P.grabbing = false; if (D.grab >= 0) P.grabStyle = D.grab;
   P.spinGoal = P.flipGoal = null;
-  UI.trick(P.duo.name.toUpperCase(), ARROW[key[0]] + ' ' + ARROW[key[1]], 0, 2);
   FX.kick(0.6); Sound.sfx.whoosh(true); Music.hit('trick', 0.6);
   return true;
 }
@@ -2934,9 +2938,90 @@ function stationLook(st, i) { // colour, genre word and a little doodle per stat
 }
 const GAUGE_D = 'M18.43 84 A48 48 0 1 1 101.57 84';
 const $ = (sel, root) => (root || document).querySelector(sel);
+// ---------------------------------------------------------------- v11: a smaller, quieter ride screen
+const CSS11 = `
+.cp-hud .cp-box{scale:.62;transform-origin:left top}
+.cp-hud .cp-box::before,.cp-hud .sf,.cp-hud .cp-boost .tier,.cp-hud .cp-warp .tip{display:none!important}
+.cp-hbtns{gap:8px}.cp-hbtns .cp-btn.round{width:36px;height:36px;min-height:36px;border-width:2px;box-shadow:none;opacity:.75}
+.cp-hbtns .cp-btn svg{width:18px;height:18px}
+.cp-hud .cp-speed{scale:.56;transform-origin:left bottom;opacity:.85}
+.cp-hud .cp-boost{scale:.68;transform-origin:right bottom;opacity:.92}
+.cp-hud .cp-boost.hype svg,.cp-hud .cp-boost.mon .in,.cp-hud .cp-warp.pulse{animation:none}
+.cp-hud .cp-warp{scale:.66;transform-origin:right bottom;right:calc(env(safe-area-inset-right) + 100px);bottom:calc(env(safe-area-inset-bottom) + 24px);opacity:.8}
+.cp-hud .cp-combo{scale:.6;transform-origin:center top;top:calc(env(safe-area-inset-top) + 58px)}
+.cp-hud .cp-pops{top:calc(env(safe-area-inset-top) + 98px)}
+.cp-hud .cp-pop .n{text-shadow:-2px -2px 0 ${N.ink},2px -2px 0 ${N.ink},-2px 2px 0 ${N.ink},2px 2px 0 ${N.ink},0 3px 0 ${N.ink}!important}
+.cp-hud .cp-pop .s{font-size:13px!important;border-width:2px;padding:2px 8px 0;margin-top:5px;box-shadow:none!important}
+.cp-hud .cp-pop .mx{display:none!important}
+.cp-hud .cp-banner{scale:.5;transform-origin:0 100%;top:auto;bottom:calc(env(safe-area-inset-bottom) + 118px)}
+.cp-hud .cp-banner .k{display:none}.cp-hud .cp-banner .r{box-shadow:none}
+.cp-hud .cp-count{font-size:72px;-webkit-text-stroke-width:3px;text-shadow:none}
+.cp-hud .cp-warn{font-size:20px}.cp-hud .cp-smack{font-size:15px;box-shadow:none;border-width:2px}
+.cp-hud .cp-charge{width:84px;height:9px;margin-left:-42px;border-width:2px;box-shadow:none;bottom:calc(env(safe-area-inset-bottom) + 96px);animation:none!important;opacity:.85}
+.cp-hud .cp-charge b{display:none}
+.cp-hud .cp-arrow{scale:.6;transform-origin:center bottom;filter:none}
+.cp-hud .cp-prompt{scale:.8;transform-origin:center bottom;bottom:calc(env(safe-area-inset-bottom) + 104px)}
+.cp-hud .cp-speedlines{filter:opacity(.45)}
+.cp-hud.hype .cp-hype{animation:none;opacity:.35}
+.cp-hud .cp-hint.cp-panel{top:auto;bottom:calc(env(safe-area-inset-bottom) + 120px);width:min(74vw,280px);padding:10px 14px}
+.cp-np.ride{scale:.72;transform-origin:center top;top:calc(env(safe-area-inset-top) + 8px);margin-left:-20px}
+.cp-flash{filter:opacity(.3)}
+.cp-toast{font-size:13px;box-shadow:none;border-width:2px}
+.cp-scr{zoom:.9}
+/* ride screen off: only a ghost of the gear. The BOOST spot stays live but unseen */
+.cp-bare .cp-hud>*:not(.cp-tr):not(.cp-boost),.cp-bare .cp-hud .b-pause,.cp-bare .cp-np,.cp-bare .cp-toast,.cp-bare .cp-flash,.cp-bare .cp-letter,.cp-bare #slop-tab{display:none!important}
+.cp-bare .cp-hud .cp-boost{opacity:0!important}.cp-bare .cp-hud .cp-gear{opacity:.28!important}
+/* the odd machine-made hiccup */
+#c.sl-a{animation:slA .5s steps(1) 1}
+@keyframes slA{0%{filter:saturate(2.6) contrast(1.25) blur(1.5px);transform:skewX(3deg) scale(1.03)}35%{filter:saturate(3) hue-rotate(50deg);transform:translateX(-9px) scale(1.02)}70%{filter:saturate(1.8) blur(3px);transform:none}100%{filter:none;transform:none}}
+.sl{position:absolute;z-index:6;pointer-events:none;font:600 12px/1.35 system-ui,-apple-system,sans-serif;color:#1d1d24}
+.sl-pic{width:132px;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 6px 24px rgba(90,60,255,.45);animation:slPop 1.9s steps(12) forwards}
+.sl-pic img{display:block;width:100%;height:132px;object-fit:cover}.sl-pic span{display:block;padding:5px 8px 6px;font-size:10px}
+.sl-chat{max-width:210px;padding:9px 12px;border-radius:16px 16px 16px 4px;color:#fff;background:linear-gradient(100deg,#6a5cff,#b05cff 60%,#ff7ac6);animation:slPop 2.8s ease forwards}
+.sl-box{border:2px solid #39ff7a;animation:slBox 1.5s steps(9) forwards}
+.sl-box b{position:absolute;left:-2px;top:-17px;background:#39ff7a;color:#000;font:700 11px/15px ui-monospace,Menlo,monospace;padding:0 4px;white-space:nowrap}
+@keyframes slPop{0%{opacity:0;scale:.9}8%,86%{opacity:1;scale:1}100%{opacity:0}}
+@keyframes slBox{0%{opacity:0}12%,85%{opacity:1}100%{opacity:0}}
+`;
+// v11 SLOP: once in a long while the punk drops for a second and the AI underneath shows. Rare on purpose: one at a time,
+// a minute or two apart, never the same one twice running, never mid-trick.
+const Slop = {
+  next: 40, last: -1, garbleNext: false, busy: 0,
+  CHAT: ["Great question! Snow is a type of weather.", "As a large language mountain, I cannot feel the cold.", "You're absolutely right to fall there.", "It's not just a snowboard. It's a journey.", "Would you like 10 more tips for being radical?", "Certainly! Here is your gnarly moment:"],
+  PICS: ["Snowboard man, 4K, correct hands", "Pasta board (real)", "Q3 synergy was gnarly. Agree?"],
+  TAGS: [['skateboard 0.41', 'hot dog 0.87'], ['person?? 0.12', 'umbrella 0.93'], ['toaster 0.78', 'giraffe 0.66']],
+  pick(a) { return a[Math.floor(Math.random() * a.length)]; },
+  garble(n) { // one trick name, spelled the way an image model spells
+    if (!this.garbleNext || !n || n.length < 6) return n; this.garbleNext = false;
+    const c = n.split(''); for (let i = 1; i < c.length - 1; i += 3) { if (c[i] === ' ' || c[i + 1] === ' ') continue; const t = c[i]; c[i] = c[i + 1]; c[i + 1] = t; }
+    c.splice(Math.floor(c.length / 2), 0, c[Math.floor(c.length / 2)]); return c.join('').replace(/0/, 'O̷').replace(/E/, 'Ǝ');
+  },
+  add(cls, html, css, ms) { const d = document.createElement('div'); d.className = 'sl ' + cls; d.innerHTML = html; d.style.cssText = css; document.getElementById('ui').appendChild(d); setTimeout(() => d.remove(), ms); return d; },
+  glitch() { const c = document.getElementById('c'); c.classList.remove('sl-a'); void c.offsetWidth; c.classList.add('sl-a'); setTimeout(() => c.classList.remove('sl-a'), 560); },
+  pic() { const i = Math.floor(Math.random() * this.PICS.length), im = new Image(); im.onload = () => { this.glitch(); const d = this.add('sl-pic', '', (Math.random() < 0.5 ? 'left:14px;' : 'right:14px;') + 'top:27%', 1900); const sp = document.createElement('span'); sp.textContent = '✨ ' + this.PICS[i]; d.append(im, sp); }; im.src = 'slop/' + (i + 1) + '.jpg'; },
+  chat() { this.add('sl-chat', '✨ ' + this.pick(this.CHAT), 'left:16px;top:24%', 2800); },
+  vision() { // object detection, wrong
+    const t = this.pick(this.TAGS), w = window.innerWidth, h = window.innerHeight, v = new V3().copy(P.pos); v.y += 0.9; v.project(camera);
+    const x = (v.x * 0.5 + 0.5) * w, y = (0.5 - v.y * 0.5) * h;
+    this.add('sl-box', `<b>${t[0]}</b>`, `left:${x - 46}px;top:${y - 58}px;width:92px;height:116px`, 1500); this.add('sl-box', `<b>${t[1]}</b>`, `left:${w * 0.1}px;top:${h * 0.34}px;width:${w * 0.24}px;height:${h * 0.12}px`, 1500);
+  },
+  twin() { // the model forgets how many riders (or arms) there are
+    const p = playerRider && playerRider.parts; if (!p || !p.rig) return this.glitch();
+    const c = p.rig.clone(true); c.rotation.y += 0.7; c.position.x += 0.22; c.position.y += 0.12; playerRider.root.add(c); this.glitch(); const root = playerRider.root; setTimeout(() => root.remove(c), 850);
+  },
+  fire(k) { const list = SET.hud ? ['glitch', 'pic', 'chat', 'vision', 'twin', 'word'] : ['glitch', 'twin']; // ride screen off: nothing on top of the picture
+    if (k == null) { do k = this.pick(list); while (k === this.last); } this.last = k;
+    if (k === 'word') this.garbleNext = true; else this[k](); return k; },
+  update(dt) {
+    if (G.state !== 'ride' || (Events.cur && Events.phase !== 'run')) return;
+    this.next -= dt; if (this.next > 0 || !P.grounded || P.state !== 'ride') return;
+    this.next = 75 + Math.random() * 90; this.fire();
+  },
+};
+
 const UI = (() => {
   const ui = document.getElementById('ui') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'ui' }));
-  const st = document.createElement('style'); st.textContent = CSS + CSS9; document.head.appendChild(st);
+  const st = document.createElement('style'); st.textContent = CSS + CSS9 + CSS11; document.head.appendChild(st);
   try { // marker font for the sketchbook look (Google Fonts is allowed by the page rules)
     if (!document.querySelector('link[data-cp-font]')) { const lk = document.createElement('link'); lk.rel = 'stylesheet'; lk.dataset.cpFont = 1; lk.href = 'https://fonts.googleapis.com/css2?family=Anton&family=Permanent+Marker&family=Rock+Salt&display=swap'; document.head.appendChild(lk); }
   } catch (e) { }
@@ -3047,7 +3132,7 @@ const UI = (() => {
     const mx = a.name && !a.wipe && P.combo.mult > 1 ? 'x' + P.combo.mult : ''; p.mx.textContent = mx; p.mx.style.display = mx ? '' : 'none';
     p.d.className = 'cp-pop q' + a.q + (a.wipe ? ' wipe' : '') + (a.mega ? ' mega' : '') + (!a.name ? ' small' : '');
     { const L = a.name.length, vw = Math.min(window.innerWidth, 480) * 0.94; // v8: long SSX-style names (Switch Hip Transfer 540...) always fit one line
-      p.n.style.fontSize = Math.max(18, Math.min(a.mega ? 60 : 50, Math.floor(vw / (L * 0.66)))) + 'px'; }
+      p.n.style.fontSize = Math.max(14, Math.min(a.mega ? 32 : 24, Math.floor(vw / (L * 0.8)))) + 'px'; }
     p.d.style.opacity = ''; p.d.style.top = '0px'; p.top = 0; p.t = G.time;
     void p.d.offsetWidth; p.d.classList.add('go');
     popCur = p; popUntil = G.time + (a.mega ? 1.9 : a.big ? 1.5 : 1.15);
@@ -3060,7 +3145,11 @@ const UI = (() => {
     if (popCur && G.time < popUntil && G.time - popCur.t < (popQ.length > 1 ? 0.45 : 0.8)) return;
     showPop(popQ.shift());
   }
+  // v11: only things you did (landed tricks, bails) or need to know get a callout. The running commentary is gone
+  const CHATTER = /^(GOOD|PERFECT!|SLOPPY|SEND IT!|PERFECT POP!|BIG AIR|CLOSE CALL|RING|BOOST PAD|GATE \d|HYPE)/;
   function trick(name, sub, q, level, wipe, mega, big) {
+    if (!SET.hud || (!name && CHATTER.test(sub || '')) || name === 'COMBO LOST') return;
+    name = Slop.garble(name);
     const a = { name: name || '', sub: sub || '', q: q || 0, wipe, mega, big: big || level >= 2 || wipe };
     // keep the queue short: drop small callouts first
     while (popQ.length >= 3) { const i = popQ.findIndex(o => !o.big && !o.mega); popQ.splice(i >= 0 ? i : 0, 1); }
@@ -3083,8 +3172,8 @@ const UI = (() => {
   // ---- event HUD
   let lastEvHtml = '';
   function eventHud(html) { if (html === lastEvHtml) return; lastEvHtml = html; el.ev.style.display = html ? '' : 'none'; if (html) el.ev.innerHTML = html; }
-  function showHud() { hud.classList.add('show'); touch.classList.add('on'); el.warp.style.display = G.mode === 'free' && !Events.cur ? '' : 'none'; }
-  function hideHud() { hud.classList.remove('show'); touch.classList.remove('on'); el.prompt.classList.remove('show'); warn(''); smackHint(0); IN.down = false; IN.pid = null; duoEnd(); }
+  function showHud() { document.body.classList.toggle('cp-bare', !SET.hud); hud.classList.add('show'); touch.classList.add('on'); el.warp.style.display = G.mode === 'free' && !Events.cur ? '' : 'none'; }
+  function hideHud() { document.body.classList.remove('cp-bare'); hud.classList.remove('show'); touch.classList.remove('on'); el.prompt.classList.remove('show'); warn(''); smackHint(0); IN.down = false; IN.pid = null; duoEnd(); }
   // ---- prompt for event starts in free roam
   let promptEv = null;
   function eventPrompt(ev) {
@@ -3121,7 +3210,8 @@ const UI = (() => {
       <div class="cp-sub" style="text-align:center;margin-top:8px;font-size:12px">⚙ settings: tilt steering, night mode, sound</div>`;
   }
   function showHint() {
-    hint.innerHTML = helpHtml() + '<div class="cp-sub M" style="text-align:center;margin-top:4px;font-size:13px">tap anywhere to ride</div>';
+    const t = Tilt.active, row = (a, b) => `<b>${a}</b><span>${b}</span>`; // v11: just the basics here; the full list is in Settings
+    hint.innerHTML = '<div class="g">' + row(t ? 'TILT' : 'DRAG', 'carve') + row('HOLD, LET GO', 'jump') + row('IN THE AIR', 'drag to spin, or swipe two fingers') + '</div><div class="cp-sub M" style="text-align:center;margin-top:4px;font-size:13px">tap anywhere to ride</div>';
     hint.classList.add('show'); hintT = G.sim;
   }
   function hideHint() { hint.classList.remove('show'); if (!save.seenHelp) { save.seenHelp = true; persist(); } }
@@ -3130,7 +3220,7 @@ const UI = (() => {
   let hudT = 0, lastSpeed = -1, lastScore = -1, lastSurf = -1, lastBoost = -1, boostCls = '';
   function updateHud(dt) {
     hudT += dt; pumpPops();
-    const lb = G.slowT > 0 || G.slowEase > 0.15; if (lb !== letter._on) { letter._on = lb; letter.classList.toggle('on', lb); }
+    const lb = false; // v11: no letterbox bars if (lb !== letter._on) { letter._on = lb; letter.classList.toggle('on', lb); }
     if (hint.classList.contains('show') && G.sim - hintT > 7) hideHint();
     // jump charge: the crouch meter fills while you hold (on the ground); reads TUCK / HARD CARVE as you ride
     { const on = ctl.hold && P.grounded && !P.grind && P.state === 'ride' && G.state === 'ride';
@@ -3369,6 +3459,7 @@ const UI = (() => {
     const s = show('settings', `${G.state === 'paused' ? '<div class="cp-shade"></div>' : ''}<div class="cp-spacer" style="flex:.35"></div>
       <div class="cp-panel" style="padding-top:12px"><div style="display:flex;align-items:center;gap:10px;margin-bottom:4px"><button class="cp-btn cream round b-back">${ICON.back}</button><div class="cp-h" style="margin:0">SETTINGS</div></div>
       <div class="cp-setscroll">
+        <div class="cp-set"><div class="lab"><b>RIDE SCREEN</b><span>off = just the mountain and a faint gear · BOOST still works, bottom right</span></div><div class="cp-tog t-hud"><i></i></div></div>
         <div class="cp-set rd-head"><div class="lab"><b>RADIO</b><span>pick a station · songs play right through</span></div><button class="cp-btn cream small b-skip" style="flex:0 0 auto;font-size:14px;padding:6px 10px">SKIP ⏭</button></div>
         <div class="rd-grid"></div>
         <div class="cp-set"><div class="lab"><b>TILT STEERING</b><span>tip the phone to carve · touch = tuck, jump &amp; spins</span></div><div class="cp-tog t-tilt"><i></i></div></div>
@@ -3379,8 +3470,9 @@ const UI = (() => {
         <div class="cp-set"><div class="lab"><b>SOUND FX</b><input class="cp-range r-sfx" type="range" min="0" max="1" step="0.05"></div></div>
         <div class="cp-set"><div class="lab"><b>GRAPHICS</b><span>lower = smoother on older phones</span></div><div class="cp-seg"><button data-q="low">LOW</button><button data-q="medium">MED</button><button data-q="high">HIGH</button></div></div>
         <div class="cp-set"><button class="cp-btn teal small b-help" style="width:100%">HOW TO RIDE</button></div>
+        ${G.state === 'paused' ? '<div class="cp-set"><button class="cp-btn cream small b-pm" style="width:100%">PAUSE MENU</button></div>' : ''}
       </div></div><div class="cp-spacer"></div>`);
-    const tTilt = $('.t-tilt', s), tNight = $('.t-night', s), rs = $('.r-sens', s), rm = $('.r-music', s), rf = $('.r-sfx', s);
+    const tTilt = $('.t-tilt', s), tNight = $('.t-night', s), tHud = $('.t-hud', s), rs = $('.r-sens', s), rm = $('.r-music', s), rf = $('.r-sfx', s);
     // radio stations (music.js v9). Feature-detected: no stations = a calm note
     const grid = $('.rd-grid', s);
     const drawRadio = () => {
@@ -3395,7 +3487,7 @@ const UI = (() => {
     const setP = r => r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%');
     rs.value = SET.sens; rm.value = SET.music; rf.value = SET.sfx; [rs, rm, rf].forEach(setP);
     const refresh = () => {
-      tTilt.classList.toggle('on', !!SET.tilt); tNight.classList.toggle('on', !!SET.night);
+      tTilt.classList.toggle('on', !!SET.tilt); tNight.classList.toggle('on', !!SET.night); tHud.classList.toggle('on', SET.hud);
       const live = Tilt.active, note = Tilt.note(), ne = $('.cp-tiltnote', s);
       ne.textContent = note; ne.style.display = note ? '' : 'none';
       $('.s-tiltx', s).style.opacity = live ? '' : '.45'; $('.b-cal', s).disabled = !live; rs.disabled = !live;
@@ -3411,6 +3503,7 @@ const UI = (() => {
     });
     // the sensor answers asynchronously: keep the note fresh while the screen is open
     const iv = setInterval(() => { if (!s.classList.contains('show') || s.dataset.id !== 'settings') { clearInterval(iv); return; } refresh(); }, 400);
+    tHud.addEventListener('click', e => { e.stopPropagation(); Sound.start(); Sound.sfx.click(); SET.hud = !SET.hud; persist(); refresh(); });
     tNight.addEventListener('click', e => { e.stopPropagation(); Sound.start(); Sound.sfx.click(); Settings.setNight(!SET.night); refresh(); });
     rs.addEventListener('input', () => { SET.sens = +rs.value; setP(rs); persist(); });
     rm.addEventListener('input', () => { SET.music = +rm.value; setP(rm); persist(); Sound.start(); Sound.setVolumes(); });
@@ -3419,6 +3512,7 @@ const UI = (() => {
     s.querySelectorAll('.cp-seg button').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); Sound.sfx.click(); Settings.setQuality(b.dataset.q); refresh(); }));
     on(s, '.b-cal', () => { Tilt.calibrate(); toast('Centred: this is straight ahead'); });
     on(s, '.b-help', () => helpScreen(() => settingsScreen(back)));
+    on(s, '.b-pm', () => pauseMenu());
     on(s, '.b-back', () => (back || modesScreen)());
   }
   function helpScreen(back) {
@@ -3690,6 +3784,7 @@ function tick(dt) {
   for (const rv of Events.rivals) rv.visual(dt);
   Ambient.visual(dt);
   if (G.state === 'ride') UI.updateHud(dt);
+  Slop.update(dt);
   // audio
   const sp = P.vel.length(), ride = G.state === 'ride';
   Sound.setRide(sp, P.wall ? 0.8 : P.carve, P.grounded || !!P.wall, P.wall ? 5 : P.surface, !!P.grind, ride && P.state === 'ride', RP.kind);
@@ -3790,7 +3885,7 @@ window.__game = {
   setRide(kind, ci) { if (kind) G.ride = kind; if (ci != null) G.charIdx = ci; Game.prepareRide(); },
   screen(name) { const f = { title: UI.titleScreen, rider: UI.riderScreen, ride: UI.rideScreen, modes: UI.modesScreen, tour: UI.tourScreen, map: () => UI.openMap(false), pause: UI.togglePause, settings: () => UI.settingsScreen(() => UI.modesScreen()), help: () => UI.helpScreen(() => UI.modesScreen()) }[name]; if (f) f(); },
   // v5: settings + simulated tilt for tests
-  settings: SET, Settings, Tilt, IN, DUO,
+  settings: SET, Settings, Tilt, IN, DUO, Slop,
   _dbg: { buildRails, buildWalls, buildTunnels, tunnelAt, launch, get railCand() { return railCand; } },
   setTilt(gammaDeg) { // number: turn tilt on (if needed) and feed that gamma; null: stop simulating
     if (gammaDeg == null) { Tilt.setSim(null); return null; }
