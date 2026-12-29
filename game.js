@@ -47,7 +47,8 @@ if (!RIDES.includes(save.ride)) save.ride = 'board';
 save.set = Object.assign({}, SET_DEFAULT, save.set && typeof save.set === 'object' ? save.set : {});
 const SET = save.set;
 SET.sens = clamp(+SET.sens || SET_DEFAULT.sens, 0.4, 2.2); SET.music = clamp(SET.music == null ? 0.8 : +SET.music, 0, 1); SET.sfx = clamp(SET.sfx == null ? 0.9 : +SET.sfx, 0, 1);
-SET.hud = SET.hud !== false; if (!save.tiltV12) { save.tiltV12 = 1; SET.sens = SET_DEFAULT.sens; } // v12: tilt starts at 10% on the slider if (!save.houseV11) { save.houseV11 = 1; SET.station = 'house'; } // v11: the radio starts on the house station
+SET.hud = SET.hud !== false; if (!save.tiltV12) { save.tiltV12 = 1; SET.sens = SET_DEFAULT.sens; } // v12: tilt starts at 10% on the slider
+if (!save.houseV11) { save.houseV11 = 1; SET.station = 'house'; } // v11: the radio starts on the house station
 SET.neutral = clamp(+SET.neutral || 0, -60, 60); SET.night = !!SET.night; SET.tilt = SET.tilt !== false; SET.cal = !!SET.cal;
 if (save.muted) { save.muted = false; SET.music = 0; SET.sfx = 0; } // v4 mute -> volumes
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { } }
@@ -583,7 +584,7 @@ const Tilt = (() => {
   }
   // v7 low-lag filter: a one-euro filter (Casiez et al.). Holding still it smooths hand tremor (~2.5 Hz cut-off);
   // as soon as the phone moves the cut-off opens right up, so a real tilt lands in 1-2 frames.
-  const eu = { x: 0, dx: 0, minCut: 2.5, beta: 0.6, dCut: 2 };
+  const eu = { x: 0, dx: 0, minCut: 4, beta: 0.7, dCut: 6 };
   const alpha = (cut, dt) => { const tau = 1 / (2 * PI * cut); return 1 / (1 + tau / dt); };
   function euro(x, dt) {
     const dx = (x - eu.x) / dt;
@@ -621,6 +622,7 @@ const Tilt = (() => {
   T.disable = () => { T.on = false; T.pending = false; T.status = ''; unlisten(); clearTimeout(T.watch); T.steer = 0; T.got = T.sim != null; };
   T.calibrate = () => { SET.neutral = T.sim != null ? T.sim : T.val; SET.cal = true; persist(); };
   T.setSim = g => { if (g == null) { T.sim = null; T.got = false; return; } if (T.sim == null) { eu.x = T.val = +g || 0; eu.dx = 0; } T.sim = +g || 0; T.got = true; T.lastEvt = performance.now(); if (T.needCal) { T.needCal = false; SET.neutral = 0; persist(); } };
+  T.rate = () => performance.now() - T.lastEvt < 120 || T.sim != null ? eu.dx : 0; // degrees per second, smoothed
   // the phone is really steering (sensor data is flowing)
   Object.defineProperty(T, 'active', { get: () => T.on && T.got });
   T.note = () => {
@@ -637,9 +639,13 @@ const Tilt = (() => {
     // the newest sample, already filtered as it arrived (sim: filter once per frame). No second smoothing stage.
     if (T.sim != null) T.val = euro(T.sim, Math.max(0.001, dt));
     let d = T.val - SET.neutral; if (d > 180) d -= 360; if (d < -180) d += 360;
-    const dz = 1.5, full = 24 / SET.sens; // degrees: small deadzone, full lock at 24 deg (sensitivity scales it)
+    // v13: quicker. The turn rate of the phone is fed forward (~55 ms), which cancels the sensor + filter + frame delay, so
+    // the board answers while you are still tipping. The dead zone is tiny and small tilts count for much more; the
+    // slider keeps its meaning, but its low end now asks for about 28 degrees at full lock instead of 41.
+    d += clamp(T.rate() * 0.055, -7, 7);
+    const dz = 0.7, full = 21.5 / Math.sqrt(SET.sens);
     const ad = Math.max(0, Math.abs(d) - dz);
-    let v = clamp(ad / (full - dz), 0, 1); v = v * (0.6 + 0.4 * v); // slightly progressive: small tilts stay precise
+    let v = clamp(ad / (full - dz), 0, 1); v = v * (0.86 + 0.14 * v);
     T.steer = Math.sign(d) * v;
     return T.steer;
   };
@@ -783,7 +789,7 @@ const TUNE = {
   // -- jump charge (hold = crouch, release = pop)
   chargeT: 0.5,         // s of crouch for a full charge
   // v10: jumping is a deliberate move (bumps throw you on their own now), so it hits harder and needs a real crouch first
-  popBase: 4.5, popCharge: 4.5,  // pop speed (m/s) = base + charge * this (x ride pop x rider air stat)
+  popBase: 5.4, popCharge: 7.2,  // pop speed (m/s) = base + charge * this (x ride pop x rider air stat)
   chargeMin: 0.2,       // letting go below this much charge does nothing (no accidental jumps)
   chargeCarve: 0.45,    // touch steering: dragging further than this is carving, not crouching, so the charge drains
   // -- v10 contact with the snow: you are only held down by gravity plus a little leg. Anything sharper throws you.
@@ -794,7 +800,7 @@ const TUNE = {
   bounce: 0.2, bounceMin: 6, bounceMax: 1.7, // hard landings rebound (share of the impact over the minimum, m/s cap)
   hopSteer: 0.9,        // rad/s of steering while skipping over bumps
   airSteer: 0.5, airSteerSpin: 0.35, // ...in proper airs, and while a touch drag is also spinning you (or on a mega send)
-  lipPop: 1.8,          // a well-timed pop on a kicker lip adds up to this much climb (scaled by charge)
+  lipPop: 2.6,          // a well-timed pop on a kicker lip adds up to this much climb (scaled by charge)
   lipWindow: 0.14,      // s around the lip that counts as a PERFECT POP
   // -- air
   spinAcc: 12,          // how fast the spin answers the stick (1/s): higher = snappier
@@ -825,11 +831,11 @@ const SPRAY = ['snow', 'snow', 'snow', 'dirt', 'dirt', 'dirt', 'snow'];
 const SURF_NAME = ['Snow', 'Powder', 'Ice', 'Dirt', 'Road', 'Boards', 'Groomed'];
 // per ride kind handling. mu = rolling friction, grip = edge hold, turn = rate [slow, fast], edge = how fast you swap edges
 const KIND = {
-  board: { mu: [0.030, 0.052, 0.010, 0.10, 0.075, 0.035, 0.020], grip: [9, 7, 3.2, 8, 9, 9, 10.5], turn: [2.6, 1.45], edge: 10, tiltEdge: 48, iceTurn: 0.85,
+  board: { mu: [0.030, 0.052, 0.010, 0.10, 0.075, 0.035, 0.020], grip: [9, 7, 3.2, 8, 9, 9, 10.5], turn: [2.6, 1.45], edge: 10, tiltEdge: 60, iceTurn: 0.85,
     cd: 0.0043, tuck: 0.0024, pop: 1, spin: 12.5, flip: 8.6, period: PI, carveCost: 0.5, tip: 0.85, land: 1.4, spinPts: 1, powder: 1.1 },
-  ski: { mu: [0.028, 0.066, 0.007, 0.11, 0.08, 0.034, 0.013], grip: [11.5, 8, 5.5, 8, 9, 10, 13], turn: [3.0, 1.75], edge: 20, tiltEdge: 60, iceTurn: 0.97,
+  ski: { mu: [0.028, 0.066, 0.007, 0.11, 0.08, 0.034, 0.013], grip: [11.5, 8, 5.5, 8, 9, 10, 13], turn: [3.0, 1.75], edge: 20, tiltEdge: 70, iceTurn: 0.97,
     cd: 0.0042, tuck: 0.0021, pop: 0.92, spin: 10.6, flip: 8.2, period: PI, carveCost: 0.32, tip: 0.95, land: 1.35, spinPts: 1.05, powder: 1 },
-  sled: { mu: [0.024, 0.078, 0.008, 0.13, 0.09, 0.03, 0.015], grip: [6, 5, 2.2, 6, 6, 6, 7], turn: [1.55, 0.92], edge: 5, tiltEdge: 22, iceTurn: 0.8,
+  sled: { mu: [0.024, 0.078, 0.008, 0.13, 0.09, 0.03, 0.015], grip: [6, 5, 2.2, 6, 6, 6, 7], turn: [1.55, 0.92], edge: 5, tiltEdge: 30, iceTurn: 0.8,
     cd: 0.0036, tuck: 0.0029, pop: 0.6, spin: 8.2, flip: 0, period: PI, carveCost: 1.3, tip: 0.75, land: 1.2, spinPts: 1.6, powder: 1 },
 };
 const GRABS = {
@@ -1020,11 +1026,11 @@ function takeoff() { // just left the ground: classify the lip and shape the lau
   const sp = P.vel.length(), H2 = Math.hypot(P.vel.x, P.vel.z) || 1, ux = P.vel.x / H2, uz = P.vel.z / H2;
   const sl = (W.height(x + ux * 22, z + uz * 22) - W.height(x, z)) / 22; // landing slope (negative = downhill)
   const beta = Math.atan(-sl), pitch = Math.atan2(P.vel.y, H2);
-  const maxRel = Math.asin(clamp((P.hop ? 1 : P.popped ? 1.9 : 1.6) * P.g * Math.cos(beta) / (2 * Math.max(sp, 1)), 0.03, 0.5)) * (P.popped ? 1.18 : 1) * RP.air;
+  const maxRel = Math.asin(clamp((P.hop ? 1 : P.popped ? 1.9 + 1.35 * P.pre : 1.6) * P.g * Math.cos(beta) / (2 * Math.max(sp, 1)), 0.03, P.popped ? 0.68 : 0.5)) * (P.popped ? 1.18 : 1) * RP.air;
   if (pitch + beta > maxRel) setPitch(maxRel - beta);
   // v9: a charged pop right on the lip sends you higher (SSX jump charge). Still capped: normal kickers stay ~1-2 s.
   const lipBonus = P.popped && lip ? TUNE.lipPop * (0.35 + 0.65 * P.pre) : 0;
-  const cap = KICK_VY * RP.air + lipBonus;
+  const cap = KICK_VY * RP.air * (P.popped ? 1 + 0.45 * P.pre : 1) + lipBonus;
   if (P.vel.y > cap) P.vel.y = cap;
   if (lipBonus && P.pre > 0.6 && P.vel.y > 5) { UI.trick('', 'PERFECT POP!', 0, 0); P.boost = clamp(P.boost + 0.03, 0, 1); }
   if (P.vel.y > 3 && hs > 12) {
@@ -1123,7 +1129,7 @@ function stepGround(dt) {
   const steerIn = clamp(ctl.steer + P.assist, -1, 1);
   // v7: tilt is already a smooth analogue input, so it gets a near-instant edge. v9: weight - at speed the edge takes a
   // touch longer to bite, so fast carves feel heavy and planted rather than twitchy
-  const weight = 1 + TUNE.weightK * clamp((spd - 12) / 30, 0, 1);
+  const weight = 1 + (Tilt.active ? 0.12 : TUNE.weightK) * clamp((spd - 12) / 30, 0, 1);
   P.steerF = damp(P.steerF, steerIn, (Tilt.active ? K.tiltEdge : K.edge) / weight, dt);
   const st = P.steerF;
   // SSX: crouching tightens your carve. Hold + steer hard = HARD CARVE (powerslide, scrubs speed); hold + straight = TUCK
@@ -1131,7 +1137,7 @@ function stepGround(dt) {
   const hardAt = Tilt.active || IN.override ? TUNE.hardSteer : TUNE.hardSteerTouch;
   P.hard = ctl.hold && Math.abs(st) > hardAt && spd > 10;
   P.tuck = ctl.hold && Math.abs(st) < TUNE.tuckSteer;
-  const tr = lerp(K.turn[0], K.turn[1], clamp(spd / 40, 0, 1)) * (sf === 2 ? K.iceTurn : 1) * (P.hard ? TUNE.hardTurn : 1);
+  const tr = lerp(K.turn[0], K.turn[1], clamp(spd / 40, 0, 1)) * (Tilt.active ? 1.12 : 1) * (sf === 2 ? K.iceTurn : 1) * (P.hard ? TUNE.hardTurn : 1);
   P.heading -= st * tr * dt;
   P.carve = damp(P.carve, Math.abs(st) * clamp(spd / 14, 0, 1) * (P.hard ? 1.35 : 1), 8, dt);
   // skis: plant the inside pole when a hard turn starts
@@ -1887,6 +1893,7 @@ function updatePlayerVisual(dt) {
   pose.poleL = P.poleL; pose.poleR = P.poleR;
   pose.wipe = P.state === 'wipe' ? 1 : 0; pose.t = G.sim;
   try { playerRider.setPose(pose); } catch (e) { }
+  if (typeof ART.track === 'function') { const gr = P.grounded && !P.grind && !P.wall && P.state === 'ride' && (P.surface < 3 || P.surface === 6); try { ART.track(P.pos, P.vel, gr && sp > 2, RP.kind === 'ski' ? 0.42 : RP.kind === 'sled' ? 0.55 : 0.2 + 0.22 * Math.abs(P.steerF), RP.kind !== 'board', 0.55 + 0.45 * P.carve); } catch (e) { } }
   // v5 art: ribbon trails off the board tips for tricks and boost
   if (typeof ART.trail === 'function') {
     const air = !P.grounded && !P.grind && !P.wall && P.state === 'ride';
@@ -2001,7 +2008,8 @@ function updateCamera(dt) {
     const travelYaw = hs > 3 ? Math.atan2(P.vel.x, P.vel.z) : P.heading;
     const snap = cam.reset;
     if (cam.reset) { cam.yaw = travelYaw; cam.big = 0; }
-    cam.yaw = dampAngle(cam.yaw, travelYaw, P.grounded || P.grind || P.wall ? 3.4 : P.hop ? 2.8 : 1.2, dt);
+    const lead = P.grounded && P.state === 'ride' ? -P.steerF * 0.13 : 0; // v13: look into the turn at once instead of trailing it
+    cam.yaw = dampAngle(cam.yaw, travelYaw + lead, P.grounded || P.grind || P.wall ? 5.6 : P.hop ? 2.8 : 1.2, dt);
     const gy = W.height(P.pos.x, P.pos.z);
     const air = P.grounded || P.wall ? 0 : clamp(P.pos.y - gy, 0, 60);
     const tun = tunnelAt(P.pos.x, P.pos.z); cam.tun = damp(cam.tun || 0, tun ? 1 : 0, 5, dt);
@@ -2013,7 +2021,7 @@ function updateCamera(dt) {
     const fx = Math.sin(cam.yaw), fz = Math.cos(cam.yaw);
     _cd.set(-fx * dist, hgt, -fz * dist);
     if (cam.reset) { cam.off.copy(_cd); cam.reset = false; }
-    cam.off.x = damp(cam.off.x, _cd.x, 7, dt); cam.off.z = damp(cam.off.z, _cd.z, 7, dt); cam.off.y = damp(cam.off.y, _cd.y, 4, dt);
+    cam.off.x = damp(cam.off.x, _cd.x, 11, dt); cam.off.z = damp(cam.off.z, _cd.z, 11, dt); cam.off.y = damp(cam.off.y, _cd.y, 4, dt);
     camera.position.copy(P.pos).add(cam.off);
     // keep the camera out of the terrain (and the line of sight clear)
     camGroundClamp(camera.position, 1.6);
@@ -2047,8 +2055,9 @@ function updateCamera(dt) {
       const rum = (P.grounded && P.state === 'ride' ? clamp((sp - 22) / 20, 0, 1) * 0.05 : 0) + (P.boostT > 0 && P.grounded ? 0.03 : 0) + (P.hard ? 0.025 : 0);
       if (rum > 0) { const t = G.time; camera.position.y += (Math.sin(t * 61) * 0.6 + Math.sin(t * 97 + 2) * 0.4) * rum; camera.position.x += Math.sin(t * 73 + 1) * rum * 0.6; }
     }
-    cam.look.lerp(_cl, snap || cam.look.lengthSq() === 0 ? 1 : 1 - Math.exp(-12 * dt));
+    cam.look.lerp(_cl, snap || cam.look.lengthSq() === 0 ? 1 : 1 - Math.exp(-18 * dt));
     camera.lookAt(cam.look);
+    cam.roll = damp(cam.roll || 0, P.state === 'ride' && !P.grind ? P.steerF * (P.grounded ? 0.075 : 0.03) * clamp(sp / 16, 0.2, 1) : 0, 14, dt); camera.rotateZ(-cam.roll); // the horizon tips with the board
     const k = clamp((sp - 14) / 36, 0, 1);
     FX.decayKick(dt);
     cam.fov = damp(cam.fov, 64 + k * 18 * (1 - 0.6 * cam.big) + (P.boostT > 0 ? 9 : 0) + (P.hypeT > 0 ? 3 : 0) + (P.tuck && P.grounded ? 2 : 0) + (P.grounded ? 0 : 2) - (G.slowT > 0 ? 8 : 0), 3, dt);

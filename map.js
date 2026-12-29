@@ -2385,6 +2385,12 @@ function matKey(m) {
   return [m.type, m.color ? m.color.getHexString() : '', m.map ? m.map.uuid : '', m.vertexColors ? 1 : 0, m.transparent ? m.opacity : 1, m.side, m.flatShading ? 1 : 0, m.emissive ? m.emissive.getHexString() : '', m.name || '', m.onBeforeCompile && m.onBeforeCompile.toString().length > 30 ? m.uuid : ''].join('|');
 }
 function geoSig(g) { return Object.keys(g.attributes).sort().map(k => k + g.attributes[k].itemSize + (g.attributes[k].isInterleavedBufferAttribute ? 'i' : '')).join(',') + (g.index ? 'I' : 'N'); }
+// v13: colours, normals and surface data are packed to bytes / shorts after merging (52 -> 28 bytes a vertex)
+function packGeo(g) {
+  const pk = (k, A, item, mul, norm) => { const a = g.attributes[k]; if (!a || !(a.array instanceof Float32Array)) return; const n = a.count, o = new A(n * item), q = a.itemSize, lim = A === Int8Array ? 127 : A === Uint8Array ? 255 : 32767, lo = A === Uint8Array ? 0 : -lim;
+    for (let i = 0; i < n; i++) for (let j = 0; j < q; j++) o[i * item + j] = Math.max(lo, Math.min(lim, Math.round(a.array[i * q + j] * mul))); g.setAttribute(k, q === 4 ? new THREE.BufferAttribute(o, item, norm) : new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(o, item), q, 0, norm)); };
+  pk('color', Uint8Array, 4, 255, true); pk('normal', Int8Array, 4, 127, true); pk('aMat', Int16Array, 4, 1, false); return g;
+}
 class Merger {
   constructor(opts) { this.buckets = new Map(); this.loose = []; this.global = !!(opts && opts.global); this.lo = new Map(); }
   addLo(geo, ch) { let b = this.lo.get(ch); if (!b) this.lo.set(ch, b = []); b.push(geo); }
@@ -2422,7 +2428,7 @@ class Merger {
       for (const geos of list) {
         let merged = null;
         try { merged = geos.length === 1 ? geos[0] : THREE.BufferGeometryUtils.mergeBufferGeometries(geos, false); } catch (e) { merged = null; }
-        if (merged) { const m = new THREE.Mesh(merged, b.mat); m.name = 'props_' + b.tier; m.matrixAutoUpdate = false; m.updateMatrix(); merged.computeBoundingSphere(); root.add(m); meshes++; this.cull(m, b.chunk, b.tier); }
+        if (merged) { packGeo(merged); const m = new THREE.Mesh(merged, b.mat); m.name = 'props_' + b.tier; m.matrixAutoUpdate = false; m.updateMatrix(); merged.computeBoundingSphere(); root.add(m); meshes++; this.cull(m, b.chunk, b.tier); }
         else for (const g of geos) { const m = new THREE.Mesh(g, b.mat); m.matrixAutoUpdate = false; root.add(m); meshes++; }
       }
     }
@@ -2510,9 +2516,12 @@ function buildInstanced(root) {
   updateLod(0, 0, true);
   return { draws, inst };
 }
-function updateLod(cx, cz, force) {
-  if (!force && (cx - _lodPos.x) ** 2 + (cz - _lodPos.z) ** 2 < 36 * 36) return false;
-  _lodPos.x = cx; _lodPos.z = cz;
+const _ldir = { x: 0, z: 0, all: true };
+function updateLod(cx, cz, force, fx, fz) {
+  // v13: scatter behind the camera isn't sent to the GPU at all; the set is refreshed on a 36 m move or a ~17 degree turn
+  const l = Math.hypot(fx || 0, fz || 0), all = !(l > 0.35), dx0 = all ? 0 : fx / l, dz0 = all ? 0 : fz / l;
+  if (!force && (cx - _lodPos.x) ** 2 + (cz - _lodPos.z) ** 2 < 36 * 36 && all === _ldir.all && (all || dx0 * _ldir.x + dz0 * _ldir.z > 0.955)) return false;
+  _lodPos.x = cx; _lodPos.z = cz; _ldir.x = dx0; _ldir.z = dz0; _ldir.all = all;
   for (const c of CULL) {
     const dx = Math.max(c.x0 - cx, 0, cx - c.x1), dz = Math.max(c.z0 - cz, 0, cz - c.z1), far = c.far || PROP_FAR, d2 = dx * dx + dz * dz;
     const vis = d2 < far * far && d2 >= (c.near || 0) * (c.near || 0); for (const o of c.objs) o.visible = vis;
@@ -2522,14 +2531,14 @@ function updateLod(cx, cz, force) {
     let nh = 0, nl = 0, nf = 0;
     const hiArr = L.hi.length ? L.hi[0].instanceMatrix.array : null, loArr = L.lo ? L.lo.instanceMatrix.array : null, farArr = L.far ? L.far.instanceMatrix.array : null;
     for (let i = 0; i < L.n; i++) {
-      const d2 = (L.X[i] - cx) ** 2 + (L.Z[i] - cz) ** 2, src = L.M.subarray(i * 16, i * 16 + 16);
+      const ex = L.X[i] - cx, ez = L.Z[i] - cz, d2 = ex * ex + ez * ez; if (d2 >= F2 || (!all && d2 > 8100 && ex * dx0 + ez * dz0 < 0.34 * Math.sqrt(d2))) continue; const src = L.M.subarray(i * 16, i * 16 + 16);
       if (d2 < R2 || !loArr) { if (hiArr) hiArr.set(src, nh * 16); nh++; }
       else if (d2 < L2) { loArr.set(src, nl * 16); nl++; }
       else if (farArr && d2 < F2) { farArr.set(src, nf * 16); nf++; }
     }
-    for (let k = 0; k < L.hi.length; k++) { const im = L.hi[k]; if (k > 0) im.instanceMatrix.array.set(hiArr.subarray(0, nh * 16)); im.count = nh; im.instanceMatrix.needsUpdate = true; }
-    if (L.lo) { L.lo.count = nl; L.lo.instanceMatrix.needsUpdate = true; }
-    if (L.far) { L.far.count = nf; L.far.instanceMatrix.needsUpdate = true; }
+    for (let k = 0; k < L.hi.length; k++) { const im = L.hi[k]; if (k > 0) im.instanceMatrix.array.set(hiArr.subarray(0, nh * 16)); im.count = nh; im.instanceMatrix.updateRange.count = nh * 16; im.instanceMatrix.needsUpdate = true; }
+    if (L.lo) { L.lo.count = nl; L.lo.instanceMatrix.updateRange.count = nl * 16; L.lo.instanceMatrix.needsUpdate = true; }
+    if (L.far) { L.far.count = nf; L.far.instanceMatrix.updateRange.count = nf * 16; L.far.instanceMatrix.needsUpdate = true; }
   }
   return true;
 }
@@ -3244,7 +3253,7 @@ function build(scene, ART, onProgress) {
   const ticker = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ visible: true }));
   ticker.geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, -9999, 0, 0, -9999, 0, 0, -9999, 0], 3));
   ticker.frustumCulled = false; ticker.name = 'MAP.ticker'; ticker.renderOrder = -1e9;
-  let lastT = -1; ticker.onBeforeRender = (r, sc, cam) => { if (cam && cam.isPerspectiveCamera) { updateLod(cam.position.x, cam.position.z); updateTerrainLod(cam.position.x, cam.position.z, 1); } const t = performance.now() / 1000; if (t - lastT > 0.012) { lastT = t; for (const a of ANIM) a(t); } };
+  let lastT = -1; ticker.onBeforeRender = (r, sc, cam) => { if (cam && cam.isPerspectiveCamera) { const e = cam.matrixWorld.elements; updateLod(cam.position.x, cam.position.z, false, -e[8], -e[10]); updateTerrainLod(cam.position.x, cam.position.z, 1); } const t = performance.now() / 1000; if (t - lastT > 0.012) { lastT = t; for (const a of ANIM) a(t); } };
   root.add(ticker);
   updateTerrainLod(0, 0, 999); updateLod(0, 0, true);
   if (ART && ART.isNight) setNight(true);
@@ -3409,7 +3418,7 @@ const MAP = {
   setNight, isNight: false,
   roads: ROAD_DEFS.map(r => ({ id: r.id, name: r.name, width: r.width, points: r.xz.map(p => [+p[0].toFixed(1), +p[1].toFixed(1)]) })),
   decks: DECKS,
-  update(t, camera) { for (const a of ANIM) a(t); if (camera) { updateLod(camera.position.x, camera.position.z); updateTerrainLod(camera.position.x, camera.position.z, 1); } },
+  update(t, camera) { for (const a of ANIM) a(t); if (camera) { const e = camera.matrixWorld.elements; updateLod(camera.position.x, camera.position.z, false, -e[8], -e[10]); updateTerrainLod(camera.position.x, camera.position.z, 1); } },
   prepareAt(x, z) { updateLod(x, z, true); updateTerrainLod(x, z, 99); },
   updateLod: (x, z) => { updateLod(x, z, true); updateTerrainLod(x, z, 99); },
   setLodDistance(d, propFar, fineR, midR, lowR) { if (d) LOD_NEAR = d; if (propFar) PROP_FAR = propFar; if (fineR) FINE_R = fineR; if (midR) MID_R = midR; if (lowR) LOW_R = lowR; updateLod(_lodPos.x, _lodPos.z, true); },
