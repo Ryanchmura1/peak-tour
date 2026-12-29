@@ -490,15 +490,15 @@ const Sound = (() => {
     for (const fq of [230, 347, 811]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = fq; o.connect(bp); o.start(); }
     L.grind = { g: gg, f: bp };
   }
-  function setRide(speed, carve, grounded, surface, grinding, active, kind) {
+  function setRide(speed, carve, grounded, surface, grinding, active, kind, burn) { // burn: boosting, so the world drops away to wind
     if (!ctx || !L) return; const t = ctx.currentTime, k = 0.06;
     const sp = clamp(speed / 42, 0, 1.3);
     const on = active ? 1 : 0, sled = kind === 'sled', ski = kind === 'ski';
-    L.carve.g.gain.setTargetAtTime(on * (grounded && !grinding ? (0.05 + sp * 0.22) * (sled ? 0.7 + carve * 0.5 : 0.5 + carve * 0.9) : 0), t, k);
+    L.carve.g.gain.setTargetAtTime(on * (grounded && !grinding ? (0.05 + sp * 0.22) * (sled ? 0.7 + carve * 0.5 : 0.5 + carve * 0.9) * (burn ? 0.45 : 1) : 0), t, k);
     L.carve.f.frequency.setTargetAtTime((surface === 1 ? 700 : surface === 2 ? 3200 : surface === 3 ? 500 : surface === 4 ? 300 : 1500 + carve * 900) * (ski ? 1.25 : sled ? 0.7 : 1), t, k);
     L.carve.f.Q.value = surface === 2 ? 3 : 0.9;
     L.roll.g.gain.setTargetAtTime(on * (grounded ? sp * (surface === 3 || surface === 4 || surface === 5 ? 0.5 : sled ? 0.25 : 0.12) : 0), t, k);
-    L.wind.g.gain.setTargetAtTime(on * (sp * sp * (grounded ? 0.18 : 0.3)), t, 0.15);
+    L.wind.g.gain.setTargetAtTime(on * (sp * sp * (grounded ? 0.18 : 0.3) * (burn ? 1.7 : 1)), t, 0.15);
     L.wind.f.frequency.setTargetAtTime(300 + sp * 1400, t, 0.15);
     L.grind.g.gain.setTargetAtTime(on * (grinding ? 0.16 : 0), t, 0.03);
     L.grind.f.frequency.setTargetAtTime(1800 + speed * 30, t, 0.05);
@@ -778,8 +778,8 @@ window.addEventListener('blur', () => { IN.kb = Object.create(null); IN.down = f
 // ================================================================================================================
 const TUNE = {
   // -- carving: turn rates come from KIND[].turn [slow, fast]; these shape how the board bites
-  carryLat: 0.86,       // share of the speed scrubbed off a sideways slide that is fed forward again (v8: 0.82)
-  weightK: 0.55,        // at top speed the edge needs this much longer to bite (weight / momentum), 0 = instant
+  carryLat: 0.9,        // share of the speed scrubbed off a sideways slide that is fed forward again (v8: 0.82)
+  weightK: 0.35,        // at top speed the edge needs this much longer to bite (weight / momentum), 0 = instant
   hardSteer: 0.8,       // |steer| above this while holding = HARD CARVE / powerslide (tilt / keys)
   hardSteerTouch: 0.97, // touch steering (finger is always down): only a pinned full-lock drag
   hardTurn: 1.35,       // ...turns this much tighter
@@ -807,12 +807,14 @@ const TUNE = {
   commitRate: 3.2,      // spinning faster than this (rad/s) when you let go carries on round to the NEXT half turn...
   commitMin: 0.6,       // ...if there is this much air time left (s) per remaining half turn; else nearest one
   prewind: 0.8,         // tilt mode: a sideways drag while crouching pre-loads this share of a full spin at take-off
+  // -- v14 presses (SSX manuals): drag up / down while crouched on the snow to ride the nose / tail. The combo timer all but stops
+  pressAt: 0.55, pressDrain: 0.3, pressPts: 260, comboT: 3,
   // -- landings (remaining rotation in rad, impact = share of speed into the slope)
   perfect: { rot: 0.32, impact: 0.36, boost: 0.06, speed: 2.5 },
   good: { boost: 0.025 },
-  trickFill: 11000,     // trick points per full meter (v8: 4200)
+  trickFill: 7500,      // trick points per full meter (v8: 4200, v9: 11000)
   // -- boost (meter 0..1; >= yellow unlocks MONSTER tricks; full = HYPE: free boost until you wipe or it times out)
-  boostPush: 18,        // m/s^2 while boosting
+  boostPush: 27, boostKick: 3.5, surgeT: 2.2,        // m/s^2 while boosting
   boostTap: 1.1, boostCost: 0.2, boostMin: 0.1, boostDrain: 0.3,   // tap = 1.1 s burst for 0.2; holding drains 0.3/s
   yellow: 0.5,          // monster tricks from here
   hypeT: 12,            // s of HYPE when the meter fills
@@ -821,7 +823,9 @@ const TUNE = {
   nearMiss: { d: 1.4, v: 20, boost: 0.035, pts: 50 },
 };
 const G_ACC = 15.5, G_AIR = 12, G_LIP = 12, G_HOP = 15; // G_LIP: rolling off a kicker without jumping. G_AIR: jumps and mega kickers (v12: back to the v10 value). G_HOP: airs you didn't ask for come straight back down
-const VMAX = 150 / 3.6, VBOOST = 170 / 3.6; // top speeds (m/s): 150 km/h, 170 km/h boosting
+// v14 (SSX On Tour pass): cruising used to sit right at the cap, so tucking and boosting hardly changed anything. Now you
+// cruise at ~125-135, a tuck runs up to 160 and a boost surges to 205.
+const VMAX = 160 / 3.6, VBOOST = 205 / 3.6;
 const LIP_VY = 2.0;   // leaving the ground while rising faster than this = a real lip
 const KICK_VY = 8.6;  // normal kickers: take-off vertical speed cap
 const PIPE_VY = 12;   // near-vertical walls (pipe, quarterpipe): you come back down where you left
@@ -832,11 +836,11 @@ const SURF_NAME = ['Snow', 'Powder', 'Ice', 'Dirt', 'Road', 'Boards', 'Groomed']
 // per ride kind handling. mu = rolling friction, grip = edge hold, turn = rate [slow, fast], edge = how fast you swap edges
 const KIND = {
   board: { mu: [0.030, 0.052, 0.010, 0.10, 0.075, 0.035, 0.020], grip: [9, 7, 3.2, 8, 9, 9, 10.5], turn: [2.6, 1.45], edge: 10, tiltEdge: 60, iceTurn: 0.85,
-    cd: 0.0043, tuck: 0.0024, pop: 1, spin: 12.5, flip: 8.6, period: PI, carveCost: 0.5, tip: 0.85, land: 1.4, spinPts: 1, powder: 1.1 },
+    cd: 0.0061, tuck: 0.0024, pop: 1, spin: 12.5, flip: 8.6, period: PI, carveCost: 0.5, tip: 0.85, land: 1.4, spinPts: 1, powder: 1.1 },
   ski: { mu: [0.028, 0.066, 0.007, 0.11, 0.08, 0.034, 0.013], grip: [11.5, 8, 5.5, 8, 9, 10, 13], turn: [3.0, 1.75], edge: 20, tiltEdge: 70, iceTurn: 0.97,
-    cd: 0.0042, tuck: 0.0021, pop: 0.92, spin: 10.6, flip: 8.2, period: PI, carveCost: 0.32, tip: 0.95, land: 1.35, spinPts: 1.05, powder: 1 },
+    cd: 0.0059, tuck: 0.0021, pop: 0.92, spin: 10.6, flip: 8.2, period: PI, carveCost: 0.32, tip: 0.95, land: 1.35, spinPts: 1.05, powder: 1 },
   sled: { mu: [0.024, 0.078, 0.008, 0.13, 0.09, 0.03, 0.015], grip: [6, 5, 2.2, 6, 6, 6, 7], turn: [1.55, 0.92], edge: 5, tiltEdge: 30, iceTurn: 0.8,
-    cd: 0.0036, tuck: 0.0029, pop: 0.6, spin: 8.2, flip: 0, period: PI, carveCost: 1.3, tip: 0.75, land: 1.2, spinPts: 1.6, powder: 1 },
+    cd: 0.0051, tuck: 0.0029, pop: 0.6, spin: 8.2, flip: 0, period: PI, carveCost: 1.3, tip: 0.75, land: 1.2, spinPts: 1.6, powder: 1 },
 };
 const GRABS = {
   board: ['Indy', 'Melon', 'Method', 'Stalefish'],
@@ -859,7 +863,7 @@ const P = {
   // v9 SSX handling: hard carve / tuck flags, pre-wind, committed spin goals, monster trick, hype (magenta meter)
   hard: false, tuck: false, prewind: 0, spinGoal: null, flipGoal: null, spinKeep: 0, flipKeep: 0, monster: null, monsterDone: null, hypeT: 0, nearT: 0,
   // v10: jump charge, natural hops (thrown by a bump / bounce, not a jump), leg load, two-finger tricks
-  charge: 0, hop: false, load: 0, bounceN: 0, groundT: 0, roll: 0, duo: null, duoLog: [], duoBuf: '', duoBufT: 0, carveIn: false, g: G_AIR, duoHalves: 0, duoFlips: 0,
+  surge: 0, press: 0, pressT: 0, pressV: 0, charge: 0, hop: false, load: 0, bounceN: 0, groundT: 0, roll: 0, duo: null, duoLog: [], duoBuf: '', duoBufT: 0, carveIn: false, g: G_AIR, duoHalves: 0, duoFlips: 0,
   wall: null, wallCD: 0, gStyle: 0, gYaw: 0, gSwapT: 0, grindLen: 0, grindSegs: 1, grindBend: 0, grindKind: 'rail', grindRainbow: false, grindUp: false, takeDir: null, takeLip: null, takeLipSlope: 0, twT: 0,
 };
 function clearSwitch() { P.sw = false; P.swOff = 0; P.swT = 0; P.swTake = false; }
@@ -881,7 +885,7 @@ function placePlayer(x, z, heading, speed) {
   P.vel.copy(_f).multiplyScalar(speed || 0);
   P.grounded = true; P.state = 'ride'; P.grind = null; P.wall = null; P.twT = 0; P.takeDir = null; P.airT = 0; P.spin = P.flip = P.spinRate = P.flipRate = 0; P.grab = 0; P.wipeT = 0; P.boostT = 0;
   P.invuln = 1; P.yawVis = 0; clearSwitch(); P.combo.pts = 0; P.combo.mult = 0; P.combo.n = 0; P.combo.t = 0; P.carve = 0; P.popCD = 0.3; P.steerF = 0; P.poleT = 0; P.poleSide = 0;
-  P.charge = 0; P.hop = false; P.load = 0; P.bounceN = 0; clearDuo();
+  P.charge = 0; P.press = 0; P.pressT = 0; P.hop = false; P.load = 0; P.bounceN = 0; clearDuo();
   cam.reset = true;
 }
 function forwardOf(out) { out.set(Math.sin(P.heading), 0, Math.cos(P.heading)); return out; }
@@ -904,7 +908,7 @@ function tryBoost() {
   if (hype || (P.boost >= TUNE.boostMin && P.boostT < 0.4)) {
     const fresh = P.boostT <= 0;
     P.boostT = Math.max(P.boostT, TUNE.boostTap); if (!hype) P.boost = Math.max(0, P.boost - TUNE.boostCost);
-    if (fresh) { Sound.sfx.boost(); Music.hit('boost'); FX.shake(0.15); FX.kick(1); }
+    if (fresh) { const v0 = P.vel.length(); if (v0 > 1) P.vel.setLength(Math.min(VBOOST, v0 + TUNE.boostKick)); if (P.grind) P.gs += TUNE.boostKick; Sound.sfx.boost(); Music.hit('boost'); FX.shake(0.15); FX.kick(1.6); }
   } else if (P.boost < TUNE.boostMin) Sound.sfx.back();
 }
 // HYPE (SSX's magenta meter): fill the meter and boost is free until you wipe out or it runs down
@@ -965,7 +969,7 @@ function megaPrep() { // per mega: the lip speed that makes a natural send land 
     const c = megaChoose(m, m.x, y0 + 0.05, m.z, Math.min(MEGA_VY, (m.designSpeed || 20) * Math.sin(ang) * 1.1)), vh = c.vh, vy = c.vy;
     m.plan = { vh, vy }; m.planT = c.t; m.planApex = c.apex; m.planU = c.u;
     // ground speed on the run-in that arrives at the lip with ~vh horizontal (the kicker face costs some speed)
-    m.vIdeal = Math.min(VMAX, Math.max(vh / Math.cos(ang), Math.hypot(vh, vy), (m.designSpeed || 0) * 1.1) * 1.12);
+    m.vIdeal = Math.min(150 / 3.6, Math.max(vh / Math.cos(ang), Math.hypot(vh, vy), (m.designSpeed || 0) * 1.1) * 1.12);
   }
 }
 // hang the mega rings on the flight path a good send actually flies
@@ -1043,7 +1047,7 @@ function launch(hop) { // hop: thrown by the terrain (bump, bounce), not a jump.
   P.kick = 0; P.mega = null; P.slowmoDone = false; P.apexDone = false;
   P.grounded = false; P.airT = 0; P.spin = 0; P.flip = 0; P.spinRate = 0; P.flipRate = 0; P.grabT = 0; P.grabNames.length = 0; P.grabbing = false;
   P.maxAbove = 0; if (!hop) reAnchor(); P.airPress = !ctl.hold; P.popped = false; P.poleT = 0;
-  P.monster = null; P.monsterDone = null; P.spinGoal = null; P.flipGoal = null; P.spinKeep = 0; P.flipKeep = 0; P.hard = false; P.tuck = false;
+  if (P.press) endPress(); P.monster = null; P.monsterDone = null; P.spinGoal = null; P.flipGoal = null; P.spinKeep = 0; P.flipKeep = 0; P.hard = false; P.tuck = false;
   // v7: fold any visual yaw left over (landing residual, a sled half way round) into the air spin; stance = nearest 180
   const yo = wrapPi(P.swOff + P.yawVis), back = Math.abs(yo) > PI / 2;
   P.sw = back; P.swOff = back ? PI : 0; P.spin = wrapPi(yo - P.swOff); P.yawVis = 0; P.swTake = P.sw;
@@ -1099,6 +1103,13 @@ function shouldLeave(drop, ns, h, dt) {
   const T = TUNE, held = P.onWall || P.twT > 0.1 || tunnelAt(P.pos.x, P.pos.z) || (W.megas.length && megaAt(P.pos.x, P.pos.z, 60));
   return need > G_HOP * n.y + (held ? T.glueWall : P.tuck ? T.glueTuck : T.glue); // v10: gravity (and your legs) are all that hold you down
 }
+function endPress(jumped) { // a press counts as one more trick in the chain, but never twice in a row
+  const T = P.pressT, dir = P.press; P.press = 0; P.pressT = 0; if (!dir || T < 0.35 || P.state !== 'ride') return;
+  const nm = RP.kind === 'sled' ? (dir > 0 ? 'Wheelie' : 'Nose Dig') : RP.kind === 'ski' ? (dir > 0 ? 'Tail Manual' : 'Nose Manual') : (dir > 0 ? 'Tail Press' : 'Nose Press');
+  const pts = Math.round((60 + Math.min(T, 4) * TUNE.pressPts) / 10) * 10, c = P.combo;
+  if (c.press && c.n > 0) { c.pts += Math.round(pts * 0.3 / 10) * 10; return; } // back to back: points only, the timer keeps running
+  addCombo(nm, pts); c.press = true; P.boost = clamp(P.boost + pts / TUNE.trickFill, 0, 1); UI.trick(nm, '+' + pts, 1, 0); Events.onTrick(pts, nm, 0);
+}
 function stepGround(dt) {
   const n = P.n, K = RP.k;
   W.normal(P.pos.x, P.pos.z, n);
@@ -1114,13 +1125,16 @@ function stepGround(dt) {
     const carving = !Tilt.active && IN.down && Math.abs(ctl.steer) > TUNE.chargeCarve;
     P.charge = carving ? Math.max(Math.min(P.charge, 0), P.charge - dt * 4) : Math.min(1, P.charge + dt / TUNE.chargeT);
   } else if (!ctl.release) P.charge = 0;
+  { const d = ctl.hold && spd > 7 && P.groundT > 0.12 && Math.abs(ctl.ay) > (P.press ? TUNE.pressAt * 0.6 : TUNE.pressAt) && Math.abs(ctl.steer) < 0.75 ? Math.sign(ctl.ay) : 0;
+    if (ctl.release) { /* the pop below takes the press with it */ } else if (d !== P.press) { if (P.press) endPress(); P.press = d; P.pressT = 0; } else if (d) P.pressT += dt; }
   if (ctl.release && P.popCD <= 0 && P.charge >= TUNE.chargeMin) {
     const pre = P.charge; P.charge = 0;
-    const pv = (TUNE.popBase + TUNE.popCharge * pre) * RP.air * K.pop * (sf === 1 ? K.powder : 1);
+    const pv = (TUNE.popBase + TUNE.popCharge * pre) * RP.air * K.pop * (sf === 1 ? K.powder : 1), pf = K.flip > 0 ? P.press : 0;
     P.vel.addScaledVector(n, pv * 0.75); P.vel.y += pv * 0.3;
     const pw = P.prewind;
     launch(); P.pos.y += 0.05; P.popCD = 0.25; P.pre = pre; P.popped = true; P.g = G_AIR; P.leaveWhy = 'pop';
     takeoff();
+    if (pf && !P.mega && timeToGround() > TAU / (K.flip * RP.trk) + 0.45) { P.flipRate = pf * K.flip * RP.trk * 0.9; P.flipKeep = Math.abs(P.flipRate); P.flipGoal = pf * TAU; } // SSX pre-wind: jump out of a press and the flip is already loaded
     if (pw) { P.spinRate = -pw * K.spin * RP.trk * TUNE.prewind; P.spinKeep = Math.abs(P.spinRate); P.spinGoal = -pw * TAU; P.prewind = 0; }
     Sound.sfx.pop(pre); FX.puffBurst(P.pos, SPRAY[sf], 5 + pre * 6);
     return;
@@ -1136,7 +1150,7 @@ function stepGround(dt) {
   // (touch steering is always 'holding', so there only a pinned full-lock drag counts as a hard carve)
   const hardAt = Tilt.active || IN.override ? TUNE.hardSteer : TUNE.hardSteerTouch;
   P.hard = ctl.hold && Math.abs(st) > hardAt && spd > 10;
-  P.tuck = ctl.hold && Math.abs(st) < TUNE.tuckSteer;
+  P.tuck = ctl.hold && !P.press && Math.abs(st) < TUNE.tuckSteer;
   const tr = lerp(K.turn[0], K.turn[1], clamp(spd / 40, 0, 1)) * (Tilt.active ? 1.12 : 1) * (sf === 2 ? K.iceTurn : 1) * (P.hard ? TUNE.hardTurn : 1);
   P.heading -= st * tr * dt;
   P.carve = damp(P.carve, Math.abs(st) * clamp(spd / 14, 0, 1) * (P.hard ? 1.35 : 1), 8, dt);
@@ -1171,8 +1185,9 @@ function stepGround(dt) {
   if (P.boostT > 0) push += TUNE.boostPush;
   ns += push * dt;
   if (P.hard && ns > 12) ns -= TUNE.hardScrub * clamp((Math.abs(st) - hardAt) / (1 - hardAt + 1e-3) * 0.6 + 0.4, 0, 1) * dt;
-  const cap = (P.boostT > 0 ? VBOOST : VMAX) * Math.min(1, RP.spd + 0.03);
-  if (ns > cap) ns = Math.min(lerp(ns, cap, 1 - Math.exp(-4 * dt)), cap * 1.05);
+  P.surge = P.boostT > 0 ? 1 : Math.max(0, P.surge - dt / TUNE.surgeT); // a boost's speed bleeds off over a couple of seconds
+  const cap = lerp(VMAX, VBOOST, P.surge) * Math.min(1, RP.spd + 0.03);
+  if (ns > cap) ns = Math.min(lerp(ns, cap, 1 - Math.exp(-4 * dt)), cap * 1.1);
   // mega run-in: ease toward the speed that makes a natural send land on the steep part of the landing
   if (W.megas.length) {
     const m = megaAt(P.pos.x, P.pos.z, 170);
@@ -1325,7 +1340,7 @@ function stepAir(dt) {
   if (P.pos.y <= h) land(h);
 }
 function land(h) {
-  P.pos.y = h; const n = P.n; W.normal(P.pos.x, P.pos.z, n); const K = RP.k;
+  P.pos.y = h; const n = P.n; W.normal(P.pos.x, P.pos.z, n); const K = RP.k; IN.sy = IN.y; // a flip drag still held at touchdown isn't a press: that takes a fresh drag
   const sp = P.vel.length(); const vn = P.vel.dot(n); const impact = Math.max(0, -vn) / (sp + 1e-3) * (P.mega ? 0.6 : 1); // mega landings are extra forgiving
   const period = K.period;
   if (P.duo && P.duo.t > P.duo.dur * 0.78) finishDuo(); // nearly round: you get it
@@ -1479,7 +1494,7 @@ function scoreJump(halves, flips, flipDir, q, sw, impact, fakie, transfer) {
   P.boost = clamp(P.boost + pts / TUNE.trickFill * (mon ? 0.4 : 1) + (q === 0 ? TUNE.perfect.boost : q === 1 ? TUNE.good.boost : 0) + P.airT * 0.01, 0, 1);
 }
 function addCombo(name, pts) {
-  const c = P.combo; c.pts += pts; c.n++; c.mult = Math.min(6, c.n); c.t = 2.3; c.last = name;
+  const c = P.combo; c.pts += pts; c.n++; c.mult = Math.min(6, c.n); c.t = TUNE.comboT; c.last = name; c.press = false;
 }
 function bankCombo() {
   const c = P.combo; if (c.pts <= 0) { c.mult = 0; c.n = 0; return; }
@@ -1491,7 +1506,7 @@ function bankCombo() {
 const WIPE_WORDS = ['BONK!', 'SPLAT!', 'YARD SALE!', 'OOF!', 'FACE PLANT!', 'EAT SNOW!', 'BAILED!'];
 function wipeout() {
   if (P.state === 'wipe') return;
-  P.state = 'wipe'; P.wipeT = 1.15; P.grind = null; P.wall = null; P.grounded = true; P.grab = 0; clearDuo(); P.hop = false; P.charge = 0; P.monster = null; P.monsterDone = null; P.hard = P.tuck = false;
+  P.state = 'wipe'; P.press = 0; P.wipeT = 1.15; P.grind = null; P.wall = null; P.grounded = true; P.grab = 0; clearDuo(); P.hop = false; P.charge = 0; P.monster = null; P.monsterDone = null; P.hard = P.tuck = false;
   if (P.hypeT > 0) { P.hypeT = 0; P.boost = 0.35; UI.trick('', 'HYPE LOST', 2, 0); }
   if (P.combo.pts > 0) UI.trick('COMBO LOST', '', 2, 0);
   P.combo.pts = 0; P.combo.mult = 0; P.combo.t = 0; P.combo.n = 0;
@@ -1554,7 +1569,7 @@ function airRailMagnet(dt) { // SSX-style: a rail or box you're dropping onto pu
     const ux = r.dir.x / dh, uz = r.dir.z / dh; if (Math.abs((P.vel.x * ux + P.vel.z * uz) / hs) < 0.8) continue;
     const t = (p.x - r.a.x) * r.dir.x + (p.y - r.a.y) * r.dir.y + (p.z - r.a.z) * r.dir.z; if (t < 0 || t > r.len) continue;
     const cy = r.a.y + r.dir.y * t, dy = p.y - cy; if (dy < -0.3 || dy > 4.5) continue;
-    const lat = (p.x - r.a.x) * uz - (p.z - r.a.z) * ux; if (Math.abs(lat) > 2.6 || Math.abs(lat) > bd) continue;
+    const lat = (p.x - r.a.x) * uz - (p.z - r.a.z) * ux; if (Math.abs(lat) > 3.2 || Math.abs(lat) > bd) continue;
     best = r; bl = lat; bd = Math.abs(lat);
   }
   if (!best) return;
@@ -1581,7 +1596,7 @@ function stepGrind(dt) {
   if (RP.kind !== 'sled') { const want = Math.abs(ctl.ax) > 0.55 ? Math.sign(ctl.ax) : null; if (want != null && want !== P.gStyle && P.grindT > 0.15 && !(P.gSwapT > 0)) { P.gStyle = P.gStyle === 0 ? want : 0; P.gSwapT = 0.35; Sound.sfx.click(); } }
   if (P.gSwapT > 0) P.gSwapT -= dt;
   P.gYaw = damp(P.gYaw || 0, P.gStyle * PI / 2, 16, dt);
-  P.gs += (-G_ACC * r.dir.y * P.gdir * 0.9 - 0.6 + (P.boostT > 0 ? 14 : 0)) * dt;
+  P.gs += (-G_ACC * r.dir.y * P.gdir * 0.9 - 0.6 + (P.boostT > 0 ? 22 : 0)) * dt;
   P.gs = clamp(P.gs, 7, 60);
   const step = P.gs * P.gdir * dt; P.gt += step; P.grindLen += Math.abs(step);
   // carry on round kinks and curves: hop onto the linked piece
@@ -1726,7 +1741,7 @@ function collide() {
       if (P.grounded) P.heading = dampAngle(P.heading, Math.atan2(v.x, v.z), 30, 0.1);
       if (headOn > 0.35 && P.state === 'ride') {
         FX.shake(0.2 + headOn * 0.3); Sound.sfx.bonk(); FX.puff(p, 'snow');
-        if (headOn > 0.93 && hs > 34 && P.invuln <= 0) { P.wipeWhy = 'hit'; wipeout(); }
+        if (headOn > 0.93 && hs > 40 && P.invuln <= 0) { P.wipeWhy = 'hit'; wipeout(); }
       }
     }
   }
@@ -1736,7 +1751,7 @@ function updateAssist() {
   let a = 0; const sp = P.vel.length();
   if (P.grounded && sp > 6 && P.state === 'ride' && !P.grind) {
     const hs = Math.hypot(P.vel.x, P.vel.z) || 1; const fx = P.vel.x / hs, fz = P.vel.z / hs; const rx = -fz, rz = fx; // right = (-cos h, sin h)
-    const look = clamp(sp * 0.9, 10, 38);
+    const look = clamp(sp * 0.9, 10, 52);
     const list = W.near(P.pos.x + fx * look * 0.5, P.pos.z + fz * look * 0.5, look * 0.6);
     for (let i = 0; i < list.length; i++) {
       const c = list[i]; if (c.y != null && P.pos.y > c.y + (c.h || 4)) continue;
@@ -1824,6 +1839,7 @@ const FX = (() => {
     timeScale(rdt) {
       if (G.slowT > 0) { G.slowT -= rdt; return 0.35; }
       if (G.slowEase > 0) { G.slowEase -= rdt; return lerp(1, 0.35, clamp(G.slowEase / 0.35, 0, 1)); }
+      if (P.monster) { const m = P.monster, k = m.t / m.dur; return k < 0.55 ? 0.5 : lerp(0.5, 1, clamp((k - 0.55) / 0.25, 0, 1)); } // v14: monster tricks slow time
       return 1;
     },
     get shakeAmp() { return shakeAmp; }, decay(dt) { shakeAmp = Math.max(0, shakeAmp - dt * 1.6); },
@@ -1876,7 +1892,10 @@ function updatePlayerVisual(dt) {
   const lean = (P.grounded || P.hop) && P.state === 'ride' ? clamp(P.steerF * (P.hard ? 1.25 : 1), -1, 1) * clamp(sp / 18, 0.2, 1) * face : 0;
   const roll = -lean * 0.42 + (P.grind ? Math.sin(G.sim * 9) * 0.05 : 0);
   const wipeSpin = P.state === 'wipe' ? (1.15 - P.wipeT) * 9 : 0;
-  orientRider(playerRider.root, P.pos, P.up, P.heading, P.spin + P.yawVis + P.swOff + wipeSpin + (P.grind ? P.gYaw || 0 : 0), P.state === 'wipe' ? 0 : P.flip, roll + (P.grounded ? 0 : P.roll));
+  P.pressV = damp(P.pressV, P.press && P.grounded && P.state === 'ride' ? P.press : 0, 10, dt);
+  const prs = P.pressV * (Math.cos(P.swOff) < 0 ? -1 : 1) * (0.24 + 0.03 * Math.sin(G.sim * 7)); // riding the tail (+) or the nose (-), with a balancing wobble
+  orientRider(playerRider.root, P.pos, P.up, P.heading, P.spin + P.yawVis + P.swOff + wipeSpin + (P.grind ? P.gYaw || 0 : 0), P.state === 'wipe' ? 0 : P.flip + prs, roll + (P.grounded ? 0 : P.roll));
+  if (Math.abs(prs) > 0.01) playerRider.root.position.addScaledVector(P.up, Math.sin(Math.abs(prs)) * RP.k.tip * 0.85); // keep the pressed tip on the snow, not under it
   pose.crouch = clamp((ctl.hold ? 0.55 + Math.min(ctl.holdTime, 0.6) * 0.5 : 0.15) + P.compress * 0.5, 0, 1);
   { // two-finger tricks: arms, tuck and legs take the trick's shape through the middle of the move
     const m = P.duo, on = m ? Math.sin(PI * clamp(m.t / m.dur, 0, 1)) ** 0.5 : 0;
@@ -1948,7 +1967,8 @@ class Rival {
     }
     if (this.boostT > 0) acc += 12;
     if (this.stun > 0) { this.stun -= dt; acc = -10; }
-    this.v = clamp(this.v + acc * dt, this.stun > 0 ? 4 : 11, Math.min(VMAX * 0.99, 33 + this.skill * 6) * (this.boostT > 0 ? VBOOST / VMAX : 1));
+    this.v = clamp(this.v + acc * dt, this.stun > 0 ? 4 : 11, Math.min(45, 36 + this.skill * 7) * (rubber && !this.ambient ? 1 + clamp((playerS - this.s - 25) / 350, 0, 0.3) : 1) * (this.boostT > 0 ? 1.16 : 1));
+    if (this.ambient && this.slow) this.v = Math.min(this.v, this.slow); // out for a cruise, not racing
     if (this.finished && !this.ambient) this.v = Math.max(0, this.v - 20 * dt);
     this.s += this.v * dt;
     if (this.s >= r.length) { if (this.ambient) { this.s = 0; this.place(r, 0, this.lane, 14); return; } this.s = r.length; }
@@ -2016,10 +2036,15 @@ function updateCamera(dt) {
     const bigK = P.grounded || P.grind || P.wall || tun ? 0 : clamp((air - 4) / 12, 0, 1); // big air: pull back and up
     cam.big = damp(cam.big || 0, bigK, bigK > (cam.big || 0) ? 2.5 : 1.6, dt);
     let dist = 6.0 + sp * 0.035 + Math.min(air, 10) * 0.1 + cam.big * 1.5;
-    let hgt = 3.0 + sp * 0.016 + Math.min(air, 10) * 0.25 + cam.big * 2.5;
+    cam.surge = damp(cam.surge || 0, P.boostT > 0 && !P.monster ? 1 : 0, P.boostT > 0 ? 5 : 2.2, dt);
+    dist += cam.surge * 0.2; // v14: on a boost the camera drops in low behind you
+    let hgt = 3.0 + sp * 0.016 - cam.surge * 0.8 - clamp((sp - 26) / 18, 0, 1) * 0.35 + Math.min(air, 10) * 0.25 + cam.big * 2.5;
     if (cam.tun > 0.01) { const th = tun ? tun.h : 6; dist = lerp(dist, 4.6, cam.tun); hgt = lerp(hgt, Math.min(hgt, Math.max(1.4, th * 0.5)), cam.tun); } // inside a tunnel: tuck in under the roof
-    const fx = Math.sin(cam.yaw), fz = Math.cos(cam.yaw);
-    _cd.set(-fx * dist, hgt, -fz * dist);
+    // v14 monster tricks: swing round to the side while time slows, and be back behind you well before the landing
+    { const m = P.monster, on = m && m.t < m.dur * 0.62 && P.state === 'ride' ? 1 : 0; if (m && !m.side) m.side = m.rate > 0 ? 1 : -1; if (m) cam.monSide = m.side;
+      cam.mon = damp(cam.mon || 0, on, on ? 5 : 6.5, dt); if (cam.mon > 0.01) { dist *= 1 - 0.18 * cam.mon; hgt -= 1.6 * cam.mon; } }
+    const fx = Math.sin(cam.yaw), fz = Math.cos(cam.yaw), my_ = cam.yaw + (cam.monSide || 1) * 0.85 * (cam.mon || 0);
+    _cd.set(-Math.sin(my_) * dist, hgt, -Math.cos(my_) * dist);
     if (cam.reset) { cam.off.copy(_cd); cam.reset = false; }
     cam.off.x = damp(cam.off.x, _cd.x, 11, dt); cam.off.z = damp(cam.off.z, _cd.z, 11, dt); cam.off.y = damp(cam.off.y, _cd.y, 4, dt);
     camera.position.copy(P.pos).add(cam.off);
@@ -2046,10 +2071,10 @@ function updateCamera(dt) {
     }
     const mx = (camera.position.x + P.pos.x) / 2, mz = (camera.position.z + P.pos.z) / 2, my = (camera.position.y + P.pos.y + 1) / 2;
     const mh = W.height(mx, mz) + 1.0; if (my < mh) camera.position.y += (mh - my) * 2;
-    const ahead = (12 + sp * 0.25) * (1 - 0.65 * cam.big); const ax = P.pos.x + fx * ahead, az = P.pos.z + fz * ahead;
+    const ahead = (12 + sp * 0.25) * (1 - 0.65 * cam.big) * (1 - (cam.mon || 0)); const ax = P.pos.x + fx * ahead, az = P.pos.z + fz * ahead;
     const ah = W.height(ax, az);
     const lookY = lerp(lerp(P.pos.y, Math.min(ah, P.pos.y), 0.45) + 2.0 - Math.min(air * 0.3, 6), P.pos.y + 0.6, cam.big); // big air: keep the rider framed
-    _cl.set(ax, lookY, az);
+    _cl.set(ax, lerp(lookY, P.pos.y + 1.7, cam.mon || 0), az);
     if (shake > 0) { const t = G.time * 40; camera.position.x += Math.sin(t * 1.3) * shake * 0.35; camera.position.y += Math.sin(t * 1.7 + 1) * shake * 0.3; }
     { // v9 speed sensation: a fine snow-chatter rumble that builds with speed (and boost), only on the ground
       const rum = (P.grounded && P.state === 'ride' ? clamp((sp - 22) / 20, 0, 1) * 0.05 : 0) + (P.boostT > 0 && P.grounded ? 0.03 : 0) + (P.hard ? 0.025 : 0);
@@ -2060,7 +2085,7 @@ function updateCamera(dt) {
     cam.roll = damp(cam.roll || 0, P.state === 'ride' && !P.grind ? P.steerF * (P.grounded ? 0.075 : 0.03) * clamp(sp / 16, 0.2, 1) : 0, 14, dt); camera.rotateZ(-cam.roll); // the horizon tips with the board
     const k = clamp((sp - 14) / 36, 0, 1);
     FX.decayKick(dt);
-    cam.fov = damp(cam.fov, 64 + k * 18 * (1 - 0.6 * cam.big) + (P.boostT > 0 ? 9 : 0) + (P.hypeT > 0 ? 3 : 0) + (P.tuck && P.grounded ? 2 : 0) + (P.grounded ? 0 : 2) - (G.slowT > 0 ? 8 : 0), 3, dt);
+    cam.fov = damp(cam.fov, 64 + k * 18 * (1 - 0.6 * cam.big) + (P.boostT > 0 ? 11 : 0) + (P.hypeT > 0 ? 3 : 0) + (P.tuck && P.grounded ? 2 : 0) + (P.grounded ? 0 : 2) - (G.slowT > 0 ? 8 : 0), 3, dt);
     if (typeof ART.setSpeedFx === 'function') { try { ART.setSpeedFx(clamp(k * 0.85 + (P.boostT > 0 ? 0.4 : 0) + (P.hypeT > 0 ? 0.15 : 0), 0, 1)); } catch (e) { } }
   } else if (cam.mode === 'orbit') {
     cam.orbitA += dt * 0.35;
@@ -2408,11 +2433,18 @@ const Events = {
       const dx = rv.pos.x - P.pos.x, dz = rv.pos.z - P.pos.z, dy = rv.pos.y - P.pos.y;
       const d2 = dx * dx + dz * dz; if (d2 > 64 || Math.abs(dy) > 2.5) continue;
       const side = dx * rx + dz * rz, along = dx * fx + dz * fz;
-      if (Math.abs(along) < 4 && Math.abs(side) < 6 && rv.stun <= 0) hint = side > 0 ? 1 : -1;
+      { // v14 close call with another rider: skim past at speed and the meter jumps (On Tour borrowed it from Burnout)
+        const rel = P.vel.length() - rv.v;
+        if (rv.stun <= 0 && !(rv.cd > 0) && P.state === 'ride' && Math.abs(along) < 2.2 && Math.abs(side) >= (rv.ambient ? 1.7 : 2.6) && Math.abs(side) < 4.4 && rel > 7 && G.sim - (rv.near || -9) > 4) {
+          rv.near = G.sim; P.nearT = G.sim; P.boost = clamp(P.boost + 0.12, 0, 1); P.score += 150; addCombo('Close Call', 150); UI.trick('', 'CLOSE CALL! +150', 0, 0); Sound.sfx.whoosh(false); FX.kick(0.5);
+        }
+      }
+      if (Math.abs(along) < 4 && Math.abs(side) < 6 && rv.stun <= 0 && !rv.ambient) hint = side > 0 ? 1 : -1;
       if (rv.cd > 0 || rv.stun > 0 || P.state !== 'ride') continue;
       const flickHit = ctl.flick && Math.sign(side) === ctl.flick && Math.abs(side) < 6.5 && Math.abs(along) < 5;
-      if (flickHit || d2 < 2.6 * 2.6) {
+      if (flickHit || d2 < (rv.ambient ? 1.7 * 1.7 : 2.6 * 2.6)) {
         const ps = P.vel.length();
+        if (rv.ambient && !flickHit && P.boostT <= 0 && ps > rv.v + 2.5) P.vel.multiplyScalar(Math.abs(side) < 0.8 ? 0.8 : 0.94); // ploughing into someone costs you; a shoulder barge hardly does
         if (flickHit || ps > rv.v + 2.5 || P.boostT > 0) this.smack(rv, flickHit);
         else if (rv.v > ps + 2.5 && P.invuln <= 0) { rv.cd = 1.5; P.vel.x -= rx * Math.sign(side) * 5; P.vel.z -= rz * Math.sign(side) * 5; P.vel.multiplyScalar(0.9); UI.trick('SHOVED!', rv.name, 2, 0); Sound.sfx.thud(); FX.shake(0.4); }
         else { rv.cd = 0.8; rv.laneT += Math.sign(side || 1) * 3; P.vel.x -= rx * Math.sign(side) * 2; P.vel.z -= rz * Math.sign(side) * 2; Sound.sfx.bonk(); }
@@ -2449,7 +2481,22 @@ const Ambient = {
     for (const rv of this.list) { if (!rv.model.root.parent) scene.add(rv.model.root); rv.model.root.visible = true; }
   },
   hide() { this.on = false; for (const rv of this.list) rv.model.root.visible = false; },
-  step(dt) { if (!this.on) return; for (const rv of this.list) rv.step(dt, 0, false); },
+  step(dt) { if (!this.on) return; this.traffic(dt); for (const rv of this.list) rv.step(dt, 0, false); },
+  // v14: SSX On Tour's busy slopes. The same few riders are always the ones just down the hill from you, going slower, so there
+  // is someone to skim past. They are only moved while behind you or far off, and come back as a speck in the distance.
+  tT: 0, k: 0,
+  traffic(dt) {
+    this.tT -= dt; if (this.tT > 0 || P.state !== 'ride' || P.vel.length() < 12) return; this.tT = 0.5;
+    const rv = this.list[this.k = (this.k + 1) % this.list.length]; if (rv.stun > 0) return;
+    const hs = Math.hypot(P.vel.x, P.vel.z) || 1, ux = P.vel.x / hs, uz = P.vel.z / hs, dx = rv.pos.x - P.pos.x, dz = rv.pos.z - P.pos.z, d = Math.hypot(dx, dz), al = dx * ux + dz * uz;
+    if (!(al < -25 || d > 420)) return;
+    let best = null, bd = 60;
+    if (!this.routes) this.routes = W.trails.map(t => makeRoute(t.points, t.width || 30));
+    for (const r of this.routes) { const s = routeProject(r, P.pos.x, P.pos.z, null, 0); if (r._d < bd && s < r.length - 320) { bd = r._d; best = r; best._s = s; } }
+    if (!best) return;
+    routeAt(best, best._s, _ra); if (_ra.tx * ux + _ra.tz * uz < 0.5) return;
+    rv.place(best, best._s + 190 + rnd() * 110, (rnd() < 0.5 ? -1 : 1) * (3 + rnd() * best.width * 0.25), 17 + rnd() * 5); rv.slow = 18 + rnd() * 7; rv.cd = 0; rv.near = 0;
+  },
   visual(dt) { if (!this.on) return; for (const rv of this.list) { const d2 = rv.pos.distanceToSquared(camera.position); rv.model.root.visible = d2 < 500 * 500; if (rv.model.root.visible) rv.visual(dt); } },
 };
 
@@ -3205,6 +3252,7 @@ const UI = (() => {
     return `<div class="cp-h" style="font-size:22px">HOW TO RIDE ${tilt ? '· TILT' : ''}</div><div class="g">
       ${tilt ? '<b>TILT ⟷</b><span>tip the phone to carve left &amp; right</span>' : '<b>DRAG ⟷</b><span>carve left and right</span>'}
       <b>HOLD</b><span>crouch: tuck for speed on straights · steer hard while holding to powerslide</span>
+      <b>PRESS</b><span>while holding, drag ↓ or ↑ to ride the tail or nose: keeps your combo alive · jump out of it to pre-wind a flip</span>
       <b>RELEASE</b><span>jump! longer crouch = higher · on a kicker lip = PERFECT POP</span>
       <b>BUMPS</b><span>they throw you at speed · crouch to soak them up</span>
       <b>IN AIR</b><span>${air}${tilt && k !== 'sled' ? ' · drag sideways while crouching to pre-wind a spin' : ''}</span>
@@ -3213,7 +3261,7 @@ const UI = (() => {
       <b>KICKERS</b><span>hit them straight and fast; the big ones send you</span>
       <b>RAILS</b><span>drop onto rails &amp; boxes to grind · drag sideways to switch slide · release to hop off</span>
       <b>WALLS</b><span>hit a wall or steep bank at an angle to wall-ride it</span>
-      <b>BOOST</b><span>fills from tricks, grinds, rings &amp; close calls · tap or hold to burn it</span>
+      <b>BOOST</b><span>fills from tricks, grinds, rings &amp; skimming past riders · tap or hold to burn it</span>
       <b>MONSTER</b><span>meter at yellow? tap BOOST in the air for a huge trick</span>
       <b>HYPE</b><span>fill the meter: free boost &amp; x1.25 points until you wipe</span>
       ${ride ? '<b>' + (k === 'sled' ? 'SLED' : 'SKIS') + '</b><span>' + ride + '</span>' : ''}</div>
@@ -3236,9 +3284,9 @@ const UI = (() => {
     { const on = ctl.hold && P.grounded && !P.grind && P.state === 'ride' && G.state === 'ride';
       const f = on ? clamp(P.charge, 0, 1) : 0;
       if (on !== hudCh.on) { hudCh.on = on; el.charge.classList.toggle('show', on); }
-      if (on) { el.chargeI.style.transform = 'scaleX(' + f.toFixed(2) + ')'; const lab = P.hard ? 'HARD CARVE' : f >= 1 ? 'FULL CHARGE!' : P.tuck ? 'TUCK · CHARGE' : 'CHARGE'; if (lab !== hudCh.lab) { hudCh.lab = lab; el.chargeB.textContent = lab; el.charge.classList.toggle('full', f >= 1); } } }
+      if (on) { el.chargeI.style.transform = 'scaleX(' + f.toFixed(2) + ')'; const lab = P.press ? (P.press > 0 ? 'TAIL' : 'NOSE') : P.hard ? 'HARD CARVE' : f >= 1 ? 'FULL CHARGE!' : P.tuck ? 'TUCK · CHARGE' : 'CHARGE'; if (lab !== hudCh.lab) { hudCh.lab = lab; el.chargeB.textContent = lab; el.charge.classList.toggle('full', f >= 1); } } }
     if (hudT < 1 / 15) return; hudT = 0;
-    const spv = P.vel.length(), sp = Math.round(spv * 3.6); if (sp !== lastSpeed) { lastSpeed = sp; el.speed.textContent = sp; el.gauge.style.strokeDashoffset = (100 - clamp(sp / 170, 0, 1) * 100).toFixed(1); el.speedBox.classList.toggle('hot', sp >= 120); }
+    const spv = P.vel.length(), sp = Math.round(spv * 3.6); if (sp !== lastSpeed) { lastSpeed = sp; el.speed.textContent = sp; el.gauge.style.strokeDashoffset = (100 - clamp(sp / 205, 0, 1) * 100).toFixed(1); el.speedBox.classList.toggle('hot', sp >= 120); }
     { const k = clamp((sp - 95) / 60, 0, 1) * (P.grounded ? 1 : 0.6) + (P.boostT > 0 ? 0.45 : 0); const kk = Math.round(clamp(k, 0, 1) * 20) / 20; if (kk !== hudCh.lines) { hudCh.lines = kk; el.lines.style.opacity = kk; } }
     if (P.surface !== lastSurf) { lastSurf = P.surface; el.surf.textContent = SURF_NAME[P.surface].toUpperCase(); }
     const sc = Math.round(P.score); if (sc !== lastScore) { lastScore = sc; el.scv.textContent = sc.toLocaleString(); }
@@ -3251,7 +3299,7 @@ const UI = (() => {
     const cls = tier + (P.boostT > 0 ? ' on' : '') + (inAir && monOk && !P.monster ? ' mon' : '') + (!hype && !inAir && P.boost < TUNE.boostMin ? ' empty' : '');
     if (cls !== boostCls) { boostCls = cls; el.boost.className = 'cp-boost ' + cls; el.boostLb.textContent = inAir ? (monOk ? 'MONSTER!' : 'BOOST') : hype ? 'HYPE!' : 'BOOST'; el.boostTier.textContent = hype ? 'HYPE' : tier === 'yel' ? 'MONSTER' : ''; hud.classList.toggle('hype', hype); }
     const c = P.combo;
-    if (c.n > 0 && c.t > 0) { el.combo.classList.add('show'); el.comboM.textContent = c.pts.toLocaleString(); const xt = c.mult > 1 ? 'x' + c.mult : ''; if (el.comboX.textContent !== xt) { el.comboX.textContent = xt; el.comboX.classList.remove('bump'); void el.comboX.offsetWidth; el.comboX.classList.add('bump'); } el.comboBar.style.transform = 'scaleX(' + clamp(c.t / 2.3, 0, 1) + ')'; }
+    if (c.n > 0 && c.t > 0) { el.combo.classList.add('show'); el.comboM.textContent = c.pts.toLocaleString(); const xt = c.mult > 1 ? 'x' + c.mult : ''; if (el.comboX.textContent !== xt) { el.comboX.textContent = xt; el.comboX.classList.remove('bump'); void el.comboX.offsetWidth; el.comboX.classList.add('bump'); } el.comboBar.style.transform = 'scaleX(' + clamp(c.t / TUNE.comboT, 0, 1) + ')'; }
     else el.combo.classList.remove('show');
     const ev = Events.cur;
     if (ev && Events.phase !== 'none') {
@@ -3558,7 +3606,7 @@ const UI = (() => {
     const l = document.getElementById('load'); if (!l) return;
     if (!l.dataset.cp) {
       l.dataset.cp = 1; l.style.background = `${N.ink}`; l.style.backgroundImage = `${HALF('rgba(255,255,255,.07)', 8)}`;
-      const tips = ['Hold to crouch, let go to pop. The longer the crouch, the bigger the pop.', 'Fill the meter to yellow, then tap BOOST in the air for a MONSTER trick.', 'Fill the meter all the way: HYPE! Free boost until you wipe out.', 'Hold and steer hard to powerslide and scrub speed.', 'Skim past trees and rocks at speed for a CLOSE CALL boost.', 'Land clean for a PERFECT: extra speed and boost.'];
+      const tips = ['Hold to crouch, let go to pop. The longer the crouch, the bigger the pop.', 'Fill the meter to yellow, then tap BOOST in the air for a MONSTER trick.', 'Fill the meter all the way: HYPE! Free boost until you wipe out.', 'Hold and steer hard to powerslide and scrub speed.', 'Skim past other riders, trees and rocks at speed for a CLOSE CALL boost.', 'Hold and drag down to ride the tail. It keeps your combo going until the next jump.', 'Wiped out? Tap to get up faster.', 'Land clean for a PERFECT: extra speed and boost.'];
       l.innerHTML = `<div class="ld-card">${doodles([['skull', 'right:-18px;top:-22px', 46, 14], ['bolt', 'left:-14px;bottom:-16px', 30, -12], ['star', 'left:-20px;top:-18px', 34, -10]])}<div class="cp-logo" style="margin:0;transform:rotate(-3deg)"><div class="w" style="font-size:min(15vw,58px)">${'PEAK TOUR'.split('').map((c, i) => `<span style="color:${['#fff', N.yel, '#fff', N.red, '#fff', N.cyan, '#fff', N.yel, '#fff'][i]}">${c === ' ' ? '&nbsp;' : c}</span>`).join('')}</div></div><div class="msg">Building the mountain…</div><div class="cp-loadbar" style="margin:12px auto 0"><i></i></div><div class="ld-tip">${tips[Math.floor(Math.random() * tips.length)]}</div></div>`;
     }
     const i = l.querySelector('.cp-loadbar i'); if (i) i.style.width = Math.round(frac * 100) + '%';
@@ -3742,6 +3790,7 @@ function simulate(dt) {
   G.sim += dt;
   if (ctl.duo) { P.duoBuf = ctl.duo; P.duoBufT = 0.4; } else if (P.duoBufT > 0) P.duoBufT -= dt; // swiped a touch early: wait for the air
   if (ctl.boost) tryBoost();
+  if (P.state === 'wipe' && (ctl.press || ctl.boost) && P.wipeT < 1) P.wipeT -= 0.22; // SSX: tap to get back up faster
   updateHype(dt);
   refreshCandidates(); updateAssist();
   const n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
@@ -3750,7 +3799,7 @@ function simulate(dt) {
   if (Events.phase === 'run') for (const rv of Events.rivals) { rv.step(dt / 2, Events.playerS, true); rv.step(dt / 2, Events.playerS, true); }
   Ambient.step(dt);
   updatePickups(dt);
-  if (P.grounded && !P.grind && P.state === 'ride' && P.combo.n > 0) { P.combo.t -= dt; if (P.combo.t <= 0) bankCombo(); }
+  if (P.grounded && !P.grind && P.state === 'ride' && P.combo.n > 0) { P.combo.t -= dt * (P.press && !P.combo.press ? TUNE.pressDrain : 1); if (P.combo.t <= 0) bankCombo(); }
   Events.update(dt); Events.post();
   if (Events.cur && Events.cur.type === 'race' && Events.phase === 'run') Events.combat(Events.rivals);
   else if (Ambient.on && !Events.cur) Events.combat(Ambient.list);
@@ -3798,9 +3847,9 @@ function tick(dt) {
   Slop.update(dt);
   // audio
   const sp = P.vel.length(), ride = G.state === 'ride';
-  Sound.setRide(sp, P.wall ? 0.8 : P.carve, P.grounded || !!P.wall, P.wall ? 5 : P.surface, !!P.grind, ride && P.state === 'ride', RP.kind);
+  Sound.setRide(sp, P.wall ? 0.8 : P.carve, P.grounded || !!P.wall, P.wall ? 5 : P.surface, !!P.grind, ride && P.state === 'ride', RP.kind, P.boostT > 0 && P.state === 'ride');
   const inten = ride ? clamp((sp - 6) / 38, 0, 1) * 0.75 + (Events.cur ? 0.15 : 0) + (P.boostT > 0 ? 0.25 : 0) + (P.hypeT > 0 ? 0.3 : 0) + (P.combo.mult > 2 ? 0.1 : 0) : 0;
-  Music.setIntensity(clamp(inten, 0, 1), dt); Music.setAir(ride && !P.grounded && !P.grind && !P.wall && P.state === 'ride' && !P.hop && P.airT > 0.3);
+  Music.setIntensity(clamp(inten, 0, 1), dt); Music.setAir(ride && P.state === 'ride' && P.boostT > 0.12 || ride && !P.grounded && !P.grind && !P.wall && P.state === 'ride' && !P.hop && P.airT > 0.3);
   if (typeof MAPX.update === 'function') { try { MAPX.update(G.time, camera); } catch (e) { if (!tick._mw) { tick._mw = 1; console.warn('MAP.update failed: ' + (e && e.stack || e)); } } }
   if (typeof ART.update === 'function') { try { ART.update(dt, camera); } catch (e) { if (!tick._warned) { tick._warned = 1; console.warn('ART.update failed: ' + (e && e.stack || e)); } } }
 }
