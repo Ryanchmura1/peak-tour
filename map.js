@@ -11,13 +11,15 @@
 'use strict';
 
 // ------------------------------------------------------------------ grid (coarse 8 m + sparse fine 4 m tiles)
-const EXT = 3840, MINX = -EXT, MAXX = EXT, MINZ = -EXT, MAXZ = EXT, CELL = 8, INV = 1 / CELL;
+const UP = 720;   // v15: the old mountain moved out (and down) by UP metres to make room for a glacier summit; authored radii keep their old
+                  // meaning, so r = 0 is the old summit ring and r = -UP is the new peak (world radius = r + UP)
+const EXT = 4800, MINX = -EXT, MAXX = EXT, MINZ = -EXT, MAXZ = EXT, CELL = 8, INV = 1 / CELL;
 const NX = ((MAXX - MINX) / CELL | 0) + 1, NZ = ((MAXZ - MINZ) / CELL | 0) + 1, NC = NX * NZ;
 const FT = 64, FTI = 1 / FT, FC = 4, FTN = 16, FTV = 17, FTS = FTV * FTV, NT = (MAXX - MINX) / FT, CPT = FT / CELL; // fine tile: 16 cells of 4 m
 const TILE = new Int32Array(NT * NT).fill(-1);   // tile -> fine ordinal (or -1)
 let FTX = null, FTZ = null, NFT = 0, N = NC;     // fine tile coords, count, total node count
 let COV = null;                                   // coarse node fully inside fine tiles (skipped while sculpting)
-const BASE_R = 3200, CLIP_R = 3800;
+const BASE_R = 3200 + UP, CLIP_R = 3800 + UP;   // world radii
 let H = null, SURF = null, CLR = null, TW = null;
 let READY = false;
 const DECKS = []; const DBB = [1e9, 1e9, -1e9, -1e9];
@@ -27,7 +29,9 @@ const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const ss = (a, b, x) => { let t = (x - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
-const pol = (a, r) => [r * Math.sin(a * D2R), r * Math.cos(a * D2R)];
+const pol = (a, r) => [(r + UP) * Math.sin(a * D2R), (r + UP) * Math.cos(a * D2R)];
+const rOf = (x, z) => Math.sqrt(x * x + z * z) - UP;       // authored radius of a world point
+const TK = r => Math.min(1.75, (r + UP) / Math.max(1, r));  // how much wider the same angle is now: areas keep their share of the mountain
 const azOf = (x, z) => { let a = Math.atan2(x, z) / D2R; return a < 0 ? a + 360 : a; };
 const adiff = (a, b) => { let d = ((a - b) % 360 + 540) % 360 - 180; return d; };
 function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -172,7 +176,13 @@ function syncGrid() {
 // az: centre azimuth of the face (deg), r0..r1: radial band, w: half-width in degrees for the sub-areas.
 // x/z/r for the contract are derived.
 const DISTRICTS = [
-  { id: 'summit', name: 'Thunderhead Peak', az: 0, r0: 0, r1: 520, color: '#A9BCD8', tag: 'Start deck, weather station, the Thunder Mast, gondola top' },
+  { id: 'summit', name: 'Thunderhead Peak', az: 0, r0: -720, r1: -330, color: '#A9BCD8', tag: 'Start deck, weather station, the Thunder Mast, gondola top' },
+  { id: 'crown', name: 'The Crown', az: 24, r0: -330, r1: 330, ring: true, color: '#8FD3EE', sub: true, w: 0, tag: 'The summit glacier: seracs, crevasses, ice arches and bare blue ice on every side' },
+  { id: 'mach', name: 'Mach Alley', az: 161, r0: 330, r1: 3000, color: '#FF2E3B', sub: true, w: 8, tag: 'Dead straight, 46 m wide and stupidly fast, with the Sound Barrier at the end' },
+  { id: 'bonk', name: 'Bonk City', az: 71, r0: 1480, r1: 3050, color: '#FF6FA8', sub: true, w: 10, tag: 'A plywood city built for tricks: pro jump line, jib alley, a giant superpipe and the Skyscraper' },
+  { id: 'frostland', name: 'Frostland', az: 300, r0: 1180, r1: 3050, color: '#B98AE0', sub: true, w: 9, tag: 'Abandoned theme park: grind the rollercoaster, ride under the loops, mind the clowns' },
+  { id: 'boneyard', name: 'The Boneyard', az: 210, r0: 1150, r1: 3050, color: '#C9B48A', sub: true, w: 8, tag: 'Something very big died here: ride through its ribs and out of its mouth' },
+  { id: 'aurora', name: 'Aurora Gully', az: 336, r0: 600, r1: 2700, color: '#4FD6B0', sub: true, w: 6.5, tag: 'A natural halfpipe lined with glowing crystals' },
   { id: 'cloudnine', name: 'Cloud Nine', az: 356, r0: 560, r1: 1700, color: '#F2C230', sub: true, w: 14, tag: 'Big-air country: the Cloud Nine and Halo Gap megas on the north shoulder' },
   { id: 'park', name: 'The Yard', az: 4, r0: 1720, r1: 2760, color: '#C8372D', tag: 'Terrain park: jump line, rail garden, superpipe, The Cannon mega kicker, the Sky Wheel' },
   { id: 'village', name: 'Alpenglow Village', az: 50, r0: 960, r1: 2000, color: '#B8743F', tag: 'Alpine village streets, rooftop gaps, the chapel square' },
@@ -189,22 +199,23 @@ const DISTRICTS = [
   { id: 'base', name: 'Bottom Town', az: 2, r0: 2760, r1: 3600, color: '#E3A93B', tag: 'Lodge, finish arena, grandstands, fireworks, gondola base' },
 ];
 for (const d of DISTRICTS) {
-  const rm = d.id === 'summit' ? 0 : (d.r0 + d.r1) / 2, [x, z] = pol(d.az, rm);
+  const rm = d.id === 'summit' ? -UP : (d.r0 + d.r1) / 2, [x, z] = pol(d.az, rm);
   d.x = Math.round(x); d.z = Math.round(z);
-  d.r = d.id === 'summit' ? d.r1 : Math.round(d.sub ? Math.max((d.r1 - d.r0) / 2, rm * d.w * D2R) : Math.max((d.r1 - d.r0) / 2, rm * 0.36));
+  d.r = d.id === 'summit' ? d.r1 + UP : Math.round(d.sub ? Math.max((d.r1 - d.r0) / 2, (rm + UP) * d.w * D2R) : Math.max((d.r1 - d.r0) / 2, (rm + UP) * 0.36));
 }
 const DBYID = {}; for (const d of DISTRICTS) DBYID[d.id] = d;
 const FACES = DISTRICTS.filter(d => !d.sub && !/summit|base|lake/.test(d.id));
 const SUBS = DISTRICTS.filter(d => d.sub);
 function districtAt(x, z) {
-  const r = hyp(x, z); if (r > CLIP_R) return null;
+  const r = rOf(x, z); if (r > CLIP_R - UP) return null;
   if (r < DBYID.summit.r1) return DBYID.summit;
+  if (r < DBYID.crown.r1) return DBYID.crown;
   const a = azOf(x, z);
   if (r > 2760) {
     if (Math.abs(adiff(a, 2)) < 15) return DBYID.base;
     if (Math.abs(adiff(a, 320)) < 14) return DBYID.lake;
   }
-  for (const d of SUBS) if (r >= d.r0 && r <= d.r1 && Math.abs(adiff(a, d.az)) < d.w) return d;
+  for (const d of SUBS) if (!d.ring && r >= d.r0 && r <= d.r1 && Math.abs(adiff(a, d.az)) < d.w) return d;
   let best = null, bd = 1e9;
   for (const d of FACES) { const k = Math.abs(adiff(a, d.az)); if (k < bd) { bd = k; best = d; } }
   return best;
@@ -249,7 +260,7 @@ function pathAt(P, s) {
 }
 function nearestS(P, x, z) { let bs = 0, bd = 1e18; for (let i = 0; i < P.n; i++) { const d = (P.X[i] - x) ** 2 + (P.Z[i] - z) ** 2; if (d < bd) { bd = d; bs = P.S[i]; } } return { s: bs, d: Math.sqrt(bd) }; }
 // first point on a path at radius r from the summit (radial trails run outward)
-function sAtR(P, r) { for (let i = 1; i < P.n; i++) { const r1 = hyp(P.X[i], P.Z[i]); if (r1 >= r) { const r0 = hyp(P.X[i - 1], P.Z[i - 1]); const t = (r - r0) / Math.max(1e-6, r1 - r0); return lerp(P.S[i - 1], P.S[i], clamp(t, 0, 1)); } } return P.len; }
+function sAtR(P, r) { for (let i = 1; i < P.n; i++) { const r1 = rOf(P.X[i], P.Z[i]); if (r1 >= r) { const r0 = rOf(P.X[i - 1], P.Z[i - 1]); const t = (r - r0) / Math.max(1e-6, r1 - r0); return lerp(P.S[i - 1], P.S[i], clamp(t, 0, 1)); } } return P.len; }
 function atR(P, r) { return pathAt(P, sAtR(P, r)); }
 function atPol(P, a, r) { const [x, z] = pol(a, r); return pathAt(P, nearestS(P, x, z).s); }
 function smooth1(arr, S, radius, closed) {
@@ -291,7 +302,7 @@ function limitCrests(h, S, R) {
 }
 
 // ------------------------------------------------------------------ the cone: radial profile + spurs
-const PROF = monotone([[0, 2000], [92, 1995], [180, 1968], [300, 1885], [440, 1762], [600, 1634], [900, 1441], [1200, 1256], [1600, 1012], [2000, 779], [2400, 551], [2760, 339], [2960, 206], [3120, 124], [3280, 84], [3440, 78], [3570, 106], [3700, 189], [3840, 306], [4000, 411], [4600, 546]]);
+const PROF = monotone([[-720, 2446], [-628, 2440], [-530, 2402], [-400, 2320], [-200, 2190], [0, 2068], [160, 1972], [300, 1885], [440, 1762], [600, 1634], [900, 1441], [1200, 1256], [1600, 1012], [2000, 779], [2400, 551], [2760, 339], [2960, 206], [3120, 124], [3280, 84], [3440, 78], [3570, 106], [3700, 189], [3840, 306], [4000, 411], [4600, 546]]);
 // spurs radiating from the summit between the faces: [azimuth, amplitude, width, fade-out radius, saddles [[r, depthFrac, width]]]
 const SPURS = [
   [26, 58, 126, 2500, []],
@@ -305,14 +316,14 @@ const SPURS = [
   [344, 88, 162, 2600, [[2060, 0.55, 170]]],      // Halo spur (Icicle Bowl east wall, Cloud Nine)
 ];
 function baseH(x, z) {
-  const r = hyp(x, z), a = azOf(x, z);
+  const r = rOf(x, z), a = azOf(x, z);
   // slightly out-of-round cone so the faces differ in length and pitch
-  const rr = r * (1 + 0.035 * Math.sin((2 * a + 40) * D2R) + 0.03 * Math.cos((3 * a + 110) * D2R));
+  const rr = (r + UP) * (1 + 0.03 * Math.sin((2 * a + 40) * D2R) + 0.026 * Math.cos((3 * a + 110) * D2R)) - UP;
   let h = PROF(rr);
   const rise = ss(140, 640, r);
   for (let k = 0; k < SPURS.length; k++) {
     const sp = SPURS[k], dA = Math.abs(adiff(a, sp[0])); if (dA > 40) continue;
-    const d = dA * D2R * r, w = sp[2] * (0.55 + 0.45 * ss(300, 1800, r));
+    const d = dA * D2R * (r + UP), w = sp[2] * 1.25 * (0.55 + 0.45 * ss(300, 1800, r));
     if (d > w * 2.2) continue;
     let amp = sp[1] * rise * (1 - ss(sp[3] - 900, sp[3], r));
     for (const [sr, sd, sw] of sp[4]) amp *= 1 - sd * Math.exp(-(((r - sr) / sw) ** 2));
@@ -329,14 +340,17 @@ function baseH(x, z) {
 // sculpt features applied after the macro profile
 const bench = (a, r, dr, dt, tilt, edge, extra) => Object.assign({ t: 'bench', a, r, dr, dt, tilt, edge: Math.max(0.75, edge || 0) }, extra || {});
 const MACRO = [
-  // Thunderhead Peak: rocky horns around the start deck
-  { t: 'peak', p: [60, 208], r: 116, h: 94, arms: 3, phase: 0.4, crag: 0.45 },
-  { t: 'peak', p: [152, 200], r: 104, h: 80, arms: 3, phase: 1.9, crag: 0.45 },
-  { t: 'peak', p: [246, 208], r: 108, h: 86, arms: 3, phase: 2.6, crag: 0.45 },
-  { t: 'peak', p: [205, 208], r: 60, h: 46, arms: 3, phase: 0.9, crag: 0.5 },
-  { t: 'peak', p: [284, 208], r: 52, h: 40, arms: 3, phase: 2.2, crag: 0.5 },
-  { t: 'peak', p: [316, 208], r: 48, h: 36, arms: 3, phase: 1.4, crag: 0.5 },
-  { t: 'peak', p: [345, 216], r: 52, h: 42, arms: 3, phase: 0.2, crag: 0.5 },
+  // Thunderhead Peak: rocky horns in the gaps between the drop-ins
+  { t: 'peak', p: [91, 222 - UP], r: 96, h: 92, arms: 3, phase: 0.4, crag: 0.45 },
+  { t: 'peak', p: [135, 216 - UP], r: 104, h: 104, arms: 3, phase: 1.9, crag: 0.45 },
+  { t: 'peak', p: [316, 214 - UP], r: 78, h: 70, arms: 3, phase: 2.6, crag: 0.45 },
+  { t: 'peak', p: [172, 236 - UP], r: 54, h: 50, arms: 3, phase: 0.9, crag: 0.5 },
+  { t: 'peak', p: [257, 226 - UP], r: 58, h: 54, arms: 3, phase: 2.2, crag: 0.5 },
+  { t: 'peak', p: [24, 236 - UP], r: 52, h: 46, arms: 3, phase: 1.4, crag: 0.5 },
+  // the Crown: nunataks (rock teeth) breaking through the glacier
+  { t: 'peak', p: [91, 60], r: 120, h: 84, arms: 3, phase: 0.2, crag: 0.5 }, { t: 'peak', p: [135, -60], r: 130, h: 96, arms: 4, phase: 1.2, crag: 0.5 },
+  { t: 'peak', p: [36, -20], r: 110, h: 70, arms: 3, phase: 2.2, crag: 0.5 }, { t: 'peak', p: [235, 90], r: 86, h: 58, arms: 3, phase: 0.7, crag: 0.5 },
+  { t: 'peak', p: [257, 30], r: 90, h: 64, arms: 3, phase: 1.7, crag: 0.5 }, { t: 'peak', p: [316, 40], r: 118, h: 78, arms: 4, phase: 2.7, crag: 0.5 }, { t: 'peak', p: [172, 90], r: 100, h: 66, arms: 3, phase: 0.3, crag: 0.5 },
   { t: 'peak', p: [208, 860], r: 230, h: 76, arms: 4, phase: 1.1, crag: 0.3, name: 'Static Spire' },
   { t: 'peak', p: [104, 520], r: 150, h: 50, arms: 4, phase: 2.9, crag: 0.35, name: 'Serac Knob' },
   // Skyfall Glacier: a broad, smooth ice apron under the summit
@@ -357,7 +371,9 @@ const MACRO = [
   // Pinecrest Woods glade bench
   bench(230, 1920, 260, 480, 0.32, 0.5),
   // Cul-de-Sac Hills: broad low bench with long rolling cross-ridges
-  bench(276, 2500, 460, 660, 0.17, 0.5),
+  bench(276, 2500, 460, 560, 0.17, 0.5),
+  // Bonk City: one long, even bench so the jump line has a steady pitch
+  bench(71, 2200, 640, 420, 0.42, 0.45),
   { t: 'arcridge', a0: 258, a1: 296, r: 2370, w: 70, h: 8 }, { t: 'arcridge', a0: 258, a1: 296, r: 2630, w: 70, h: 9 },
   { t: 'bump', p: [290, 2380], rx: 140, rz: 140, h: 24 },                 // Blimp Hill
   // Icicle Bowl: a big cirque under the summit
@@ -424,6 +440,31 @@ const TRAIL_DEFS = [
   { id: 'icicle', name: 'Icicle Plunge', difficulty: 2, width: 26, surf: 6, smooth: 64, bankK: 16, minSlope: 0.05, crest: 220, color: '#3E7CC4',
     from: 'summit', to: 'lake', blurb: 'Down the middle of Icicle Bowl, through the Ice Cave slot and out onto Frostbite Lake.',
     pts: [[332, 112], [328, 300], [324, 520], [320, 740], [318, 960], [321, 1180], [323, 1380], [322, 1540, 16], [320, 1700, 12], [320, 1840, 14], [322, 1980], [324, 2180], [322, 2400], [320, 2620], [319, 2800], [320, 2980], [320, 3140]] },
+  // v15: five new top-to-bottom runs in the space between the old faces, and the three lanes of Bonk City
+  { id: 'mach', name: 'Terminal Velocity', difficulty: 2, width: 46, surf: 6, smooth: 120, bankK: 10, minSlope: 0.14, crest: 460, color: '#FF2E3B',
+    from: 'summit', to: 'base', blurb: 'The speed run: 46 metres wide, nearly straight, summit to valley, boost pads all the way to the Sound Barrier.',
+    pts: [[158, 112], [159, 400], [161, 800], [163, 1200], [163, 1700], [161.5, 2200], [160.5, 2700], [160.5, 2960], [160.5, 3140]] },
+  { id: 'strip', name: 'Uptown Express', difficulty: 2, width: 32, surf: 6, smooth: 70, bankK: 12, minSlope: 0.06, crest: 260, color: '#FF9AC4',
+    from: 'summit', to: 'bonk', blurb: 'Fast groomer off the sunny side of the Crown straight into the top of Bonk City.',
+    pts: [[56, 112], [57, 400], [60, 700], [65, 1000], [69, 1250], [70, 1500]] },
+  { id: 'bonk', name: 'Bonk City Main', difficulty: 3, width: 34, surf: 6, smooth: 44, bankK: 10, minSlope: 0.06, crest: 160, color: '#FF6FA8',
+    from: 'bonk', to: 'base', blurb: 'The pro line: five jumps that keep getting bigger, then the Skyscraper.',
+    pts: [[70, 1510], [71, 1750], [71, 2000], [71, 2250], [71, 2500], [71, 2750], [71, 3000], [71, 3140]] },
+  { id: 'bonkjib', name: 'Jib Alley', difficulty: 2, width: 24, surf: 6, smooth: 40, bankK: 8, minSlope: 0.06, crest: 160, color: '#22C7F0',
+    from: 'bonk', to: 'base', blurb: 'Rails, boxes, buses and walls between the plywood blocks. Never stop grinding.',
+    pts: [[71, 1560], [74, 1700], [75.5, 1880], [76, 2100], [76, 2350], [75.5, 2600], [74, 2800], [72, 2960]] },
+  { id: 'bonkpipe', name: 'Pipeline', difficulty: 2, width: 22, surf: 6, smooth: 40, bankK: 8, minSlope: 0.06, crest: 200, color: '#5BE14A',
+    from: 'bonk', to: 'base', blurb: 'Down the 460 metre Bonk Superpipe and back out onto the jump line.',
+    pts: [[69.5, 1560], [67.5, 1690], [66.5, 1820], [66.5, 2000], [66.5, 2200], [66.5, 2340], [67.5, 2480], [70, 2640]] },
+  { id: 'coaster', name: 'Frostland Express', difficulty: 2, width: 28, surf: 6, smooth: 60, bankK: 14, minSlope: 0.06, crest: 220, color: '#B98AE0',
+    from: 'summit', to: 'base', blurb: 'Off the Crown and through the gates of Frostland, over, under and along the old rollercoaster.',
+    pts: [[285, 112], [287, 350], [290, 600], [295, 850], [299, 1050], [301, 1300], [300, 1550], [299, 1800], [300, 2050], [301, 2300], [300, 2550], [299, 2800], [300, 3000], [301, 3130]] },
+  { id: 'bones', name: 'Bone Run', difficulty: 2, width: 28, surf: 0, smooth: 56, bankK: 14, minSlope: 0.06, crest: 200, color: '#C9B48A',
+    from: 'summit', to: 'base', blurb: 'Round the Static Spire, through the ribs, along the spine and out between the teeth.',
+    pts: [[205, 112], [207, 350], [212, 620], [215, 860], [213, 1080], [210, 1350], [208.5, 1650], [209, 1950], [210, 2250], [209, 2550], [208.5, 2850], [209, 3120]] },
+  { id: 'aurora', name: 'Aurora Gully', difficulty: 3, width: 24, surf: 2, smooth: 56, bankK: 14, minSlope: 0.06, crest: 200, color: '#4FD6B0',
+    from: 'summit', to: 'base', blurb: 'A natural halfpipe on blue ice, wall to wall crystals. They glow at night.',
+    pts: [[343, 112], [342, 350], [340, 600], [337, 850], [335, 1100], [335, 1350], [336, 1600], [336, 1850], [337, 2100], [338, 2350], [339, 2650], [340, 2900], [341, 3120]] },
   // linking traverses / cat-tracks
   { id: 'highroad', name: 'High Road', difficulty: 1, width: 20, surf: 6, smooth: 50, bankK: 10, minSlope: 0.02, crest: 120, color: '#FFFFFF', cat: true,
     from: 'village', to: 'array', blurb: 'High cat-track round the sunny shoulder: Alpenglow over the glacier foot to the top of the Big Ear Array.',
@@ -447,6 +488,11 @@ const TRAIL_DEFS = [
     from: 'base', to: 'base', blurb: 'The ring road round the foot of the mountain: every base village, the dam outflow, the quarry gate and right across Frostbite Lake.',
     pts: [[0, 3200], [15, 3180], [30, 3170], [45, 3160], [60, 3170], [75, 3180], [90, 3200], [105, 3200], [120, 3184], [135, 3180], [150, 3200], [165, 3184], [180, 3170], [195, 3160], [210, 3170], [225, 3190], [240, 3200], [255, 3180], [270, 3160], [285, 3156], [300, 3144], [315, 3130], [330, 3140], [345, 3180]] },
 ];
+// v15: every summit run starts on the new peak and drops across the Crown glacier before it meets its old line
+for (const t of TRAIL_DEFS) if (t.from === 'summit' && t.pts[0][1] >= 0) {
+  const [a, r0, w0] = t.pts[0], w = (w0 || t.width) + 6, sg = Math.round(a) % 2 ? 1 : -1;
+  t.pts.unshift([a, r0 - UP, w], [a, -430, w], [a + sg * 1.5, -230, w], [a + sg, -40, w]);
+}
 for (const t of TRAIL_DEFS) t.xz = polPts(t.pts);
 
 const ROAD_DEFS = [
@@ -466,8 +512,8 @@ const ROAD_PADS = [ // flattened circles [az, r, radius, surf, tilt]
   [264, 2240, 24, 4], [265, 2500, 24, 4], [266, 2770, 24, 4],   // cul-de-sacs
   [13, 3304, 70, 4],                                  // parking lot
   [2, 3196, 90, 6],                                   // finish arena
-  [0, 0, 80, 6],                                      // summit start deck
-  [40, 184, 24, 6], [30, 1600, 26, 4], [20, 3200, 28, 4], // gondola top / mid / base
+  [0, -UP, 80, 6],                                    // summit start deck
+  [40, 184 - UP, 24, 6], [30, 1600, 26, 4], [20, 3200, 28, 4], // gondola top / mid / base
   [312, 700, 22, 6], [316, 3100, 26, 4],              // west gondola top / base
   [136, 860, 36, 0],                                  // observatory knoll
   [98, 3224, 44, 4], [236, 3224, 40, 4], [150, 3230, 34, 4], [125, 3010, 46, 3], // hamlet squares, quarry yard
@@ -484,6 +530,10 @@ const CANYON_DEFS = [
   { id: 'crevB', name: 'Crevasse', wall: 5, minSlope: 0.01, surf: 2, contour: true, pts: [[94, 690, 0, 3], [96, 694, 10, 3], [99, 700, 12, 3], [102, 706, 0, 3]] },
   { id: 'crevC', name: 'Crevasse', wall: 5, minSlope: 0.01, surf: 2, contour: true, pts: [[76, 860, 0, 3], [78.5, 864, 10, 3], [81, 868, 0, 3]] },
 ];
+CANYON_DEFS.push({ id: 'auroragully', name: 'Aurora Gully', of: 'aurora', wall: 30, minSlope: 0.06, surf: 2, pts: [[0, 1010, 0, 22], [0, 1160, 9, 24], [0, 1400, 15, 26], [0, 1680, 16, 26], [0, 1840, 7, 24], [0, 1930, 0, 24]] });
+// the Crown: crevasses across the open ice between the runs (never across a run)
+[[37, -230, 11], [35, 130, 8], [92, -190, 15], [91, 215, 9], [135, -210, 17], [136, 160, 15], [172, -90, 6], [172, 235, 6], [195, 60, 5], [215, 170, 4], [235, -120, 7], [257, -130, 7], [257, 190, 6], [276, 40, 5], [293, 170, 4], [316, -150, 11], [316, 200, 11], [24, 300, 6]].forEach(([a, r, h], i) =>
+  CANYON_DEFS.push({ id: 'crown' + i, name: 'Crevasse', wall: 7, minSlope: 0.01, surf: 2, contour: true, crev: true, pts: [[a - h, r, 0, 4], [a - h * 0.55, r + 9, 12, 5], [a - h * 0.1, r - 6, 17, 6], [a + h * 0.45, r + 8, 13, 5], [a + h, r - 4, 0, 4]] }));
 for (const c of CANYON_DEFS) c.xz = c.pts.map(p => { const [x, z] = pol(p[0], p[1]); return [x, z, p[2], p[3]]; });
 
 function segDist(px, pz, ax, az, bx, bz) {
@@ -493,10 +543,10 @@ function segDist(px, pz, ax, az, bx, bz) {
 }
 // polar box helper: visit cells inside an annular sector (with margin)
 function forSector(a, r, dr, dt, fn) {
-  const R = r + dr, da = dt / Math.max(1, r) / D2R * 1.05; let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
-  for (const rr of [Math.max(0, r - dr), r, r + dr]) for (let k = 0; k <= 8; k++) { const [x, z] = pol(a - da + 2 * da * k / 8, rr); x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+  const R = r + dr, da = dt / Math.max(1, r + UP) / D2R * 1.05; let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+  for (const rr of [Math.max(-UP, r - dr), r, r + dr]) for (let k = 0; k <= 8; k++) { const [x, z] = pol(a - da + 2 * da * k / 8, rr); x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
   forBox(x0 - 8, z0 - 8, x1 + 8, z1 + 8, (c, x, z) => {
-    const rc = hyp(x, z), u = rc - r, v = adiff(azOf(x, z), a) * D2R * r;
+    const u = rOf(x, z) - r, v = adiff(azOf(x, z), a) * D2R * (r + UP);
     if (Math.abs(u) > dr || Math.abs(v) > dt) return; fn(c, x, z, u, v);
   });
   return R;
@@ -516,19 +566,20 @@ function applyMacro(f) {
       const r = hyp((x - px) / f.rx, (z - pz) / f.rz); if (r < 1) H[c] += f.h * 0.5 * (1 + Math.cos(Math.PI * r));
     });
   } else if (f.t === 'bench') { // radial bench: flattened to a plane tilted outward, following the contour (polar frame)
-    const [cx, cz] = pol(f.a, f.r), h0 = sampleH(cx, cz), e = f.edge;
-    forSector(f.a, f.r, f.dr, f.dt, (c, x, z, u, v) => {
-      const q = hyp(u / f.dr, v / f.dt); if (q >= 1) return;
+    const [cx, cz] = pol(f.a, f.r), h0 = sampleH(cx, cz), e = f.edge, dt = f.dt * TK(f.r);
+    forSector(f.a, f.r, f.dr, dt, (c, x, z, u, v) => {
+      const q = hyp(u / f.dr, v / dt); if (q >= 1) return;
       const w = 1 - ss(1 - e, 1, q); H[c] = lerp(H[c], h0 - f.tilt * u, w);
     });
   } else if (f.t === 'bowl') {
-    forSector(f.a, f.r, f.dr * 1.6, f.dt * 1.6, (c, x, z, u, v) => {
-      const q = hyp(u / f.dr, v / f.dt);
+    const dt = f.dt * TK(f.r);
+    forSector(f.a, f.r, f.dr * 1.6, dt * 1.6, (c, x, z, u, v) => {
+      const q = hyp(u / f.dr, v / dt);
       if (q < 1) H[c] -= f.d * (1 - q * q) * (1 - q * q);
       if (q < 1.6) H[c] += f.rim * Math.exp(-(((q - 1) / 0.22) ** 2)) * (u < f.dr * 0.35 ? 1 : 0.35);
     });
   } else if (f.t === 'arcridge') {
-    const am = (f.a0 + f.a1) / 2, half = (f.a1 - f.a0) / 2 * D2R * f.r;
+    const am = (f.a0 + f.a1) / 2, half = (f.a1 - f.a0) / 2 * D2R * (f.r + UP);
     forSector(am, f.r, f.w, half + 40, (c, x, z, u, v) => {
       const d = Math.abs(u); if (d >= f.w) return;
       const endF = ss(half + 40, half, Math.abs(v));
@@ -906,11 +957,11 @@ function applyRib(f) {
   const att = f.att, step = 20, seg = 160;
   for (let ra = f.r0; ra < f.r1; ra += seg) {
     const rb = Math.min(f.r1, ra + seg); let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
-    for (const rr of [ra, rb]) { const t = (rr - f.r0) / (f.r1 - f.r0), ac = f.a + f.bend * t * t * (3 - 2 * t) + f.wig * Math.sin(t * 9 + f.a), da = (f.w + 4) / rr / D2R; for (const aa of [ac - da, ac, ac + da]) { const [x, z] = pol(aa, rr); x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); } }
+    for (const rr of [ra, rb]) { const t = (rr - f.r0) / (f.r1 - f.r0), ac = f.a + f.bend * t * t * (3 - 2 * t) + f.wig * Math.sin(t * 9 + f.a), da = (f.w + 4) / (rr + UP) / D2R; for (const aa of [ac - da, ac, ac + da]) { const [x, z] = pol(aa, rr); x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); } }
     forBox(x0 - 8, z0 - 8, x1 + 8, z1 + 8, (c, x, z) => {
-      const r = Math.sqrt(x * x + z * z); if (r < ra || r >= rb) return;
+      const r = rOf(x, z); if (r < ra || r >= rb) return;
       const t = (r - f.r0) / (f.r1 - f.r0), ac = f.a + f.bend * t * t * (3 - 2 * t) + f.wig * Math.sin(t * 9 + f.a);
-      const d = Math.abs(adiff(azOf(x, z), ac)) * D2R * r; if (d >= f.w) return;
+      const d = Math.abs(adiff(azOf(x, z), ac)) * D2R * (r + UP); if (d >= f.w) return;
       const a = att[clamp(Math.round((r - f.r0) / step), 0, att.length - 1)]; if (a <= 0) return;
       const env = ss(f.r0, f.r0 + 260, r) * ss(f.r1, f.r1 - 340, r); if (env <= 0) return;
       const k = 0.5 * (1 + Math.cos(Math.PI * d / f.w));
@@ -926,9 +977,10 @@ const PROPS = [];          // hand placed props {type,x,z,rot,opts,pad,clear,dy,
 const SCATTER = [];        // instanced vegetation/rocks {type,variant,x,z,rot,s}
 const RINGS = [], BOOSTS = [], LIGHTS = [];
 const LANDMARKS = [];      // {name, type, x, z, y?} for the drop-in map
-let EVENTS = [], SPAWNS = [], TRAILS_OUT = [];
+let EVENTS = [], SPAWNS = [], TRAILS_OUT = [], SECRETS = [];
+const FOUND = new Set();   // secrets found so far (the game tells us; the map only shows those)
 const DECK_DEFS = [];      // bridges riders can ride over
-const GONDOLA = { name: 'Thunderhead Gondola', stations: [pol(40, 184), pol(30, 1600), pol(20, 3200)], towers: [], line: [] };
+const GONDOLA = { name: 'Thunderhead Gondola', stations: [pol(40, 184 - UP), pol(36, 420), pol(30, 1600), pol(20, 3200)], towers: [], line: [] };
 const GONDOLA_W = { name: 'Icicle Chair', stations: [pol(316, 3100), pol(312, 700)], towers: [], line: [], chair: true };
 const GONDOLAS = [GONDOLA, GONDOLA_W];
 const TRAIN = { a0: 204, a1: 262, r: 2300, pts: [], bridges: [] };
@@ -978,7 +1030,7 @@ function nearRoad(x, z, margin, skipOnTrail) {
   return false;
 }
 function nearCanyon(x, z, margin) {
-  for (const id in CANYONS) { const C = CANYONS[id], def = C.def; for (let i = 0; i < C.n; i += 2) { if (C.E[0][i] < 1) continue; const w = C.E[1][i] / 2 + def.wall + margin; if ((C.X[i] - x) ** 2 + (C.Z[i] - z) ** 2 < w * w) return true; } }
+  for (const id in CANYONS) { const C = CANYONS[id], def = C.def; if (!C.bb) { let a = 1e9, b = 1e9, c = -1e9, d = -1e9, m = 0; for (let i = 0; i < C.n; i++) { a = Math.min(a, C.X[i]); c = Math.max(c, C.X[i]); b = Math.min(b, C.Z[i]); d = Math.max(d, C.Z[i]); m = Math.max(m, C.E[1][i]); } C.bb = [a, b, c, d, m / 2 + def.wall]; } const bm = C.bb[4] + margin; if (x < C.bb[0] - bm || x > C.bb[2] + bm || z < C.bb[1] - bm || z > C.bb[3] + bm) continue; for (let i = 0; i < C.n; i += 2) { if (C.E[0][i] < 1) continue; const w = C.E[1][i] / 2 + def.wall + margin; if ((C.X[i] - x) ** 2 + (C.Z[i] - z) ** 2 < w * w) return true; } }
   return false;
 }
 function nearProp(x, z, r) {
@@ -1008,7 +1060,7 @@ function megaOn(trail, r, o) {
   SETPIECES.push(f); return f;
 }
 function cliffLine(a0, a1, r, drop, o) { // curved cliff band following the contour, falling outward
-  const n = Math.max(1, Math.ceil((a1 - a0) * D2R * r / 110));
+  const n = Math.max(1, Math.ceil((a1 - a0) * D2R * (r + UP) / 110));
   for (let k = 0; k < n; k++) {
     const aa = lerp(a0, a1, k / n), ab = lerp(a0, a1, (k + 1) / n), am = (aa + ab) / 2;
     SETPIECES.push(Object.assign({ t: 'cliff', a: pol(aa, r), b: pol(ab, r), down: [Math.sin(am * D2R), Math.cos(am * D2R)], drop, band: 3.5, reach: 30, taper: 10, name: o && o.name }, o || {}));
@@ -1027,12 +1079,22 @@ function authorSetPieces() {
   megaOn('pratfall', 1300, { name: 'Razorback Mega', Hk: 5, G: 28, w: 28 });
   megaOn('gulch', 2676, { name: 'Spillway', Hk: 4.5, G: 24, A: 70, lipDeg: 28, w: 26, gAmin: 0.04, gAmax: 0.16, lift: 2, dam: true });
   megaOn('turbine', 2200, { name: 'Turbine Launch', Hk: 5, G: 30, w: 28 });
+  // v15: the new runs
+  megaOn('mach', 2420, { name: 'Sound Barrier', Hk: 6, G: 44, w: 42, A: 150, lipDeg: 30 });
+  megaOn('bonk', 2620, { name: 'Skyscraper', Hk: 6.5, G: 38, w: 34, lipDeg: 34 });
+  megaOn('coaster', 1960, { name: 'Clown Cannon', Hk: 5, G: 30, w: 28 });
+  megaOn('bones', 2060, { name: 'Jawbreaker', Hk: 5, G: 28, w: 28 });
+  for (const [r, H, L, T, land, w, nm] of [[1650, 3.4, 15, 10, 24, 22, 'Street Legal'], [1800, 4, 17, 12, 26, 22, 'Second Storey'], [1960, 4.6, 19, 13, 28, 24, 'Penthouse'], [2130, 5, 21, 14, 30, 24, 'Crane Game'], [2310, 5.4, 22, 16, 32, 26, 'City Limits'], [2880, 4.2, 17, 12, 26, 24, 'Last Orders'], [3010, 4.6, 19, 13, 28, 24, 'Night Bus']]) kickerOn('bonk', r, { H, L, T, land, w, name: nm, theme: 'park' });
+  kickerOn('coaster', 1240, { H: 3, L: 14, T: 10, land: 22, w: 22, name: 'Turnstile Hop' }); kickerOn('coaster', 2620, { H: 3.4, L: 15, T: 12, land: 24, w: 22, name: 'Exit Through The Gift Shop' });
+  kickerOn('bones', 1230, { H: 3, L: 14, T: 10, land: 22, w: 22, surf: 0, name: 'Knuckle Dragger' }); kickerOn('bones', 2700, { H: 3.2, L: 15, T: 12, land: 24, w: 22, surf: 0, name: 'Tailbone' });
+  kickerOn('aurora', 2080, { H: 3.4, L: 15, T: 12, land: 26, w: 20, name: 'Northern Light' }); kickerOn('aurora', 2520, { H: 3.2, L: 15, T: 12, land: 24, w: 20, name: 'Solar Flare' });
+  kickerOn('strip', 420, { H: 3, L: 14, T: 10, land: 24, w: 24, surf: 2, name: 'Sunny Side Up' }); kickerOn('strip', 1080, { H: 3.4, L: 15, T: 12, land: 26, w: 24, name: 'Uptown Drop' });
   // --- cliffs and drops
   cliffAcross('chutes', 430, 9, 30, { surf: 1, name: 'Cornice Drop', reach: 26 });
   cliffLine(176, 197, 964, 13, { name: 'Razorback Band', surf: 1 });
   cliffLine(184.5, 199, 1936, 19, { name: 'Knife Edge Drop', surf: 1 });
   cliffLine(307, 315, 660, 24, { name: 'Frozen Falls', surf: 2, band: 5, reach: 34 });
-  cliffLine(156, 166, 2080, 15, { name: 'Dish Drop' });
+  cliffLine(151.5, 157, 2080, 15, { name: 'Dish Drop' });
   cliffLine(262, 268, 2910, 8, { name: 'Lawn Ledge' });
   cliffLine(225, 230, 2536, 7, { name: 'Pinecone Ledge' });
   cliffLine(80, 88, 2040, 14, { name: 'Lookout Ledge' });
@@ -1088,7 +1150,9 @@ function authorSetPieces() {
   kickerOn('park', 2240, { H: 4.4, L: 18, T: 12, land: 26, w: 22, name: 'Big Deal' });
   kickerOn('park', 2380, { H: 5, L: 21, T: 14, land: 30, w: 22, name: 'Main Event' });
   { const [x, z] = pol(19, 1950); SETPIECES.push({ t: 'pipe', x, z, hd: 19 * D2R, len: 300, floor: 18, R: 10, H: 9, name: 'Yard Superpipe' }); }
+  { const [x, z] = pol(66.5, 1830); SETPIECES.push({ t: 'pipe', x, z, hd: 66.5 * D2R, len: 460, floor: 20, R: 12, H: 11, name: 'Bonk Superpipe' }); }
   { const [x, z] = pol(15, 2600); SETPIECES.push({ t: 'qp', x, z, hd: 15 * D2R, w: 46, R: 9, H: 7, deck: 6, name: 'Yard Quarterpipe' }); }
+  { const [x, z] = pol(67.6, 2900); SETPIECES.push({ t: 'qp', x, z, hd: 67.6 * D2R, w: 54, R: 10, H: 8, deck: 6, name: 'Bonk Quarterpipe' }); }
   for (const [a, r, h] of [[-2.5, 1990, 1.8], [-2.5, 2090, 2.2], [-2.5, 2190, 2], [-2.5, 2290, 2.4]]) { const [x, z] = pol(a, r); SETPIECES.push({ t: 'kicker', x, z, hd: a * D2R, w: 12, L: 10, H: h, T: 4, land: 14, name: 'Side Hit' }); }
   // --- Cul-de-Sac Cruise
   kickerOn('culdesac', 1000, { H: 3, L: 14, T: 10, land: 22, w: 24, name: 'Snowbank Hit' });
@@ -1111,21 +1175,21 @@ function authorProps() {
   const R = rng(7331);
   // ===== Thunderhead Peak (summit)
   P('weather_station', 0, 0, Math.PI * 0.15, { seed: 1 }, { clear: 13 });
-  { const p = PA('radio_tower', 205, 50, 0, { seed: 2, height: 64 }, { clear: 6, landmark: 'Thunder Mast' }); p.beacon = '#E8413C'; }
+  { const p = PA('radio_tower', 205, 50 - UP, 0, { seed: 2, height: 64 }, { clear: 6, landmark: 'Thunder Mast' }); p.beacon = '#E8413C'; }
   P('gondola_station', ...GONDOLA.stations[0], faceTo(...GONDOLA.stations[0], ...GONDOLA.stations[1]) + Math.PI, { seed: 4, variant: 0 }, { clear: 16 });
-  { const q = onR('main', 140); P('banner_arch', q.x, q.z, q.hd, { text: 'PEAK TOUR', length: 34 }, { clear: 2, noCollide: true }); }
+  { const q = onR('main', 140 - UP); P('banner_arch', q.x, q.z, q.hd, { text: 'PEAK TOUR', length: 34 }, { clear: 2, noCollide: true }); }
   for (const t of TRAIL_DEFS) {
     if (t.cat || t.from !== 'summit') continue;
-    const P0 = PATHS[t.id], q = pathAt(P0, Math.max(10, sAtR(P0, 96) + 8)), [x, z] = side(q, q.w / 2 + 3);
+    const P0 = PATHS[t.id], q = pathAt(P0, Math.max(10, sAtR(P0, 96 - UP) + 8)), [x, z] = side(q, q.w / 2 + 3);
     P('sign', x, z, q.hd + Math.PI, { text: t.name.toUpperCase() + (t.difficulty >= 3 ? ' ◆◆' : t.difficulty === 2 ? ' ◆' : ' ●') }, { clear: 1 });
   }
-  for (let a = 15; a < 360; a += 30) { const [x, z] = pol(a, 70); if (!nearTrail(x, z, 1)) P('flag', x, z, 0, { seed: a, color: ['#C8372D', '#F2C230', '#3E7CC4'][(a / 30 | 0) % 3] }, { clear: 1 }); }
+  for (let a = 15; a < 360; a += 30) { const [x, z] = pol(a, 70 - UP); if (!nearTrail(x, z, 1)) P('flag', x, z, 0, { seed: a, color: ['#C8372D', '#F2C230', '#3E7CC4'][(a / 30 | 0) % 3] }, { clear: 1 }); }
   for (const [a, r, s] of [[60, 240, 1.8], [150, 236, 1.6], [246, 244, 1.7], [95, 280, 1.4], [200, 280, 1.5], [285, 260, 1.3], [345, 280, 1.4], [168, 420, 1.6], [318, 410, 1.8], [120, 360, 1.5], [230, 380, 1.5]]) {
     const [x, z] = pol(a, r); if (!nearTrail(x, z, 4)) P('cliff_rock', x, z, R() * 6, { seed: a * 3 + r, scale: s }, { clear: 8 });
   }
-  PA('snowman', 80, 66, null, { seed: 5 }); PA('snowman', 250, 68, null, { seed: 6 });
-  PA('crowd', 95, 66, null, { count: 10, seed: 9 }, { clear: 5 });
-  PA('snowcat', 130, 60, null, { seed: 7 }, { clear: 6 });
+  PA('snowman', 80, 66 - UP, null, { seed: 5 }); PA('snowman', 250, 68 - UP, null, { seed: 6 });
+  PA('crowd', 95, 66 - UP, null, { count: 10, seed: 9 }, { clear: 5 });
+  PA('snowcat', 130, 60 - UP, null, { seed: 7 }, { clear: 6 });
   // ===== Skyfall Glacier
   for (const [a, r, s] of [[66, 420, 2.2], [92, 420, 2.6], [64, 700, 2.4], [100, 600, 2.8], [72, 900, 2], [98, 860, 2.4], [84, 520, 1.8], [104, 760, 2.2], [60, 560, 1.6], [96, 1000, 1.8]]) {
     const [x, z] = pol(a, r); if (!nearTrail(x, z, 8) && !nearCanyon(x, z, 6)) P('ice_crystal', x, z, R() * 6, { seed: a * 7 + r, scale: s * 2.2 }, { clear: 7 * s });
@@ -1238,9 +1302,9 @@ function authorProps() {
   for (const [a, r] of [[236, 3260], [230, 3280], [242, 3300], [238, 3170], [228, 3200]]) { const [x, z] = pol(a, r); if (freeSpot(x, z, 8)) P(a === 242 ? 'house_wood' : 'cabin_log', x, z, faceTo(x, z, ...pol(236, 3224)), { seed: 1220 + a }, { pad: 8, clear: 9 }); }
   // timber railway along the contour, with trestles over the glade run and Turbine Ridge
   for (let a = TRAIN.a0; a <= TRAIN.a1 + 0.01; a += 1) TRAIN.pts.push(pol(a, TRAIN.r));
-  for (const id of ['tinsel', 'turbine']) { const Pth = PATHS[id], q = atR(Pth, TRAIN.r); TRAIN.bridges.push({ a: azOf(q.x, q.z), len: 50 }); }
+  for (const id of ['tinsel', 'turbine', 'bones']) { const Pth = PATHS[id], q = atR(Pth, TRAIN.r); TRAIN.bridges.push({ a: azOf(q.x, q.z), len: 50 }); }
   for (let a = TRAIN.a0; a < TRAIN.a1 - 0.5; a += 1) {
-    const am = a + 0.5; if (TRAIN.bridges.some(b => Math.abs(adiff(am, b.a)) * D2R * TRAIN.r < b.len / 2 + 6)) continue;
+    const am = a + 0.5; if (TRAIN.bridges.some(b => Math.abs(adiff(am, b.a)) * D2R * (TRAIN.r + UP) < b.len / 2 + 6)) continue;
     const [x0, z0] = pol(a, TRAIN.r), [x1, z1] = pol(a + 1, TRAIN.r), x = (x0 + x1) / 2, z = (z0 + z1) / 2;
     P('train_track', x, z, Math.atan2(x1 - x0, z1 - z0), { length: hyp(x1 - x0, z1 - z0) + 0.4 }, { clear: 0, noCollide: true, track: [x0, z0, x1, z1] });
   }
@@ -1266,11 +1330,11 @@ function authorProps() {
   for (const [a, r, len, type] of [[-1, 2430, 16, 'rail_flat'], [1.2, 2464, 16, 'rail_candy'], [0, 2524, 22, 'rail_flat'], [3.5, 2480, 14, 'rail_candy'], [7, 2060, 14, 'rail_flat'], [7, 2180, 16, 'rail_candy']]) {
     const [x, z] = pol(a, r); if (!nearTrail(x, z, 1, ['park', 'main', 'rails'])) P(type, x, z, a * D2R, { length: len }, { clear: 1 });
   }
-  { const f = SETPIECES.find(s => s.t === 'pipe');
+  for (const f of SETPIECES) if (f.t === 'pipe') {
     if (ARTHAS('superpipe_deco')) { const u = f.len / 2; P('superpipe_deco', f.x + Math.sin(f.hd) * u, f.z + Math.cos(f.hd) * u, f.hd, { length: f.len - 40, width: f.floor + 2 * f.R + 6 }, { clear: 0, noCollide: true, onPipeDeck: 1 }); }
     else for (let u = 30; u <= f.len - 30; u += 34) for (const sd of [-1, 1]) { const ox = Math.cos(f.hd) * sd * 25, oz = -Math.sin(f.hd) * sd * 25; P('flag', f.x + Math.sin(f.hd) * u + ox, f.z + Math.cos(f.hd) * u + oz, 0, { seed: u + sd, color: sd > 0 ? '#C8372D' : '#F2C230' }, { clear: 1, onPipeDeck: sd }); }
     for (const sd of [-1, 1]) { const u = 150, x = f.x + Math.sin(f.hd) * u + Math.cos(f.hd) * sd * 34, z = f.z + Math.cos(f.hd) * u - Math.sin(f.hd) * sd * 34; P('crowd', x, z, faceTo(x, z, f.x + Math.sin(f.hd) * u, f.z + Math.cos(f.hd) * u), { count: 14, seed: 210 + sd }, { clear: 4 }); }
-    const u = 4; P('banner_arch', f.x + Math.sin(f.hd) * u, f.z + Math.cos(f.hd) * u, f.hd, { text: 'YARD SUPERPIPE', length: 46 }, { noCollide: true }); }
+    const u = 4; P('banner_arch', f.x + Math.sin(f.hd) * u, f.z + Math.cos(f.hd) * u, f.hd, { text: f.name.toUpperCase(), length: 46 }, { noCollide: true }); }
   { const f = SETPIECES.find(s => s.t === 'qp'); P('quarterpipe_face', f.x, f.z, f.hd, { seed: 200, scale: 1.1 }, { clear: 0, onQP: f }); }
   { const f = SETPIECES.find(s => s.cannon); for (const sd of [-1, 1]) { const u = f.G + 50, x = f.x + Math.sin(f.hd) * u + Math.cos(f.hd) * sd * (f.w / 2 + 40), z = f.z + Math.cos(f.hd) * u - Math.sin(f.hd) * sd * (f.w / 2 + 40); P('grandstand', x, z, faceTo(x, z, f.x + Math.sin(f.hd) * u, f.z + Math.cos(f.hd) * u), { seed: 213 + sd }, { pad: 10, clear: 10 }); }
     for (const sd of [-1, 1]) { const x = f.x + Math.cos(f.hd) * sd * (f.w / 2 + 12), z = f.z - Math.sin(f.hd) * sd * (f.w / 2 + 12); P('fireworks_launcher', x, z, 0, { seed: 215 + sd }, { clear: 2 }); P('crowd', x - Math.sin(f.hd) * 10, z - Math.cos(f.hd) * 10, faceTo(x, z, f.x, f.z), { count: 12, seed: 217 + sd }, { clear: 4 }); } }
@@ -1320,7 +1384,7 @@ function authorProps() {
   PA('bus', 20, 3360, (20 + 90) * D2R, { seed: 1200 }, { clear: 6 }); PA('bus', 8, 3376, (8 + 90) * D2R, { seed: 1201, variant: 1 }, { clear: 6 });
   P('gondola_station', ...GONDOLA.stations[2], faceTo(...GONDOLA.stations[2], ...GONDOLA.stations[1]), { seed: 42, variant: 2 }, { clear: 16 });
   const LR = ROADS.lodge_rd;
-  placeAlong(LR, 12, LR.len - 8, 26, 19, (x, z, q) => { if (hyp(x, z) < 3360 || nearProp(x, z, 9)) return; P('house_wood', x, z, faceTo(x, z, q.x, q.z), { seed: 1300 + (x | 0), variant: Math.abs(x | 0) & 3 }, { pad: 8, clear: 9 }); });
+  placeAlong(LR, 12, LR.len - 8, 26, 19, (x, z, q) => { if (rOf(x, z) < 3360 || nearProp(x, z, 9)) return; P('house_wood', x, z, faceTo(x, z, q.x, q.z), { seed: 1300 + (x | 0), variant: Math.abs(x | 0) & 3 }, { pad: 8, clear: 9 }); });
   for (let s = 6, k = 0; s < LR.len; s += 34, k++) { const q = pathAt(LR, s), [x, z] = side(q, -9); P('lamp_post', x, z, q.hd, { seed: 1350 + k }, { clear: 1 }); }
   for (const [a, r] of [[-22, 3300], [-26, 3360], [-18, 3420], [24, 3420], [28, 3360], [-30, 3250]]) { const [x, z] = pol(a, r); if (freeSpot(x, z, 8)) P(a < 0 ? 'house_wood' : 'cabin_log', x, z, faceUp(x, z) + Math.PI, { seed: 1360 + a }, { pad: 8, clear: 9 }); }
   PA('water_tower', -24, 3300, null, { seed: 1400 }, { pad: 7, clear: 8 });
@@ -1374,6 +1438,15 @@ const SCATTER_REGIONS = [
   { a: 140, r: 1800, dr: 700, dt: 520, step: 28, types: [['pine_snowy', 2], ['rock', 1], ['dead_tree', 0.5]], scale: [0.8, 1.3], margin: 10 },
   // Razorback lower slopes
   { a: 190, r: 2500, dr: 440, dt: 520, step: 19, types: [['pine_snowy', 3], ['pine', 2], ['rock', 0.5]], scale: [0.9, 1.5], margin: 6 },
+  // v15: the Crown icefall all the way round, woods along Bonk City, Frostland, the Boneyard and Aurora Gully
+  { a: 0, r: -60, dr: 380, dt: 3000, step: 32, types: [['serac', 4], ['ice_crystal', 1.4], ['rock', 0.5], ['cliff_rock', 0.4]], scale: [0.8, 2.3], margin: 9 },
+  { a: 82, r: 2300, dr: 700, dt: 240, step: 19, types: [['pine_snowy', 3], ['pine', 3], ['bush', 0.5]], scale: [0.9, 1.6], margin: 8 },
+  { a: 61, r: 2350, dr: 620, dt: 200, step: 20, types: [['pine_snowy', 3], ['pine', 3]], scale: [0.9, 1.5], margin: 9 },
+  { a: 300, r: 2100, dr: 900, dt: 420, step: 21, types: [['dead_tree', 2], ['pine_snowy', 2.4], ['pine', 1], ['bush', 0.6]], scale: [0.8, 1.5], margin: 9 },
+  { a: 210, r: 1900, dr: 760, dt: 330, step: 22, types: [['dead_tree', 3], ['rock', 1.4], ['boulder', 0.7], ['pine_snowy', 1]], scale: [0.9, 1.7], margin: 8 },
+  { a: 338, r: 2450, dr: 620, dt: 330, step: 18, types: [['pine_snowy', 4], ['pine', 2]], scale: [1, 1.8], margin: 8 },
+  { a: 163, r: 2550, dr: 560, dt: 420, step: 20, types: [['pine_snowy', 3], ['pine', 2]], scale: [0.9, 1.6], margin: 12 },
+  { a: 172, r: 1500, dr: 700, dt: 260, step: 30, types: [['rock', 2], ['pine_snowy', 2], ['boulder', 1]], scale: [0.8, 1.6], margin: 12 },
   // alpine rocks and ice
   { a: 0, r: 480, dr: 400, dt: 1520, step: 38, types: [['rock', 3], ['boulder', 1], ['cliff_rock', 0.5]], scale: [0.9, 1.8], margin: 6 },
   { a: 322, r: 1120, dr: 600, dt: 520, step: 32, types: [['ice_crystal', 3], ['rock', 1], ['boulder', 0.5]], scale: [0.8, 1.8], margin: 6 },
@@ -1419,13 +1492,29 @@ const ALT_DEFS = [
   { id: 'quarry_cut', name: 'Conveyor Line', parent: 'quarry', r0: 2000, r1: 2460, side: -1, off: 52, width: 20, difficulty: 2, surf: 3, theme: 'industrial', color: '#8E7A6A',
     blurb: 'Under the old conveyor: pipe rails, an ore-cart box and a container corridor.', seq: ['LOG>', 'CYD', 'BX<', 'CNT'], gap: 34 },
 ];
+// ---- secret lines: unmarked loops off the main runs. Two small gold flags at the turn-off are the only hint.
+const SECRET_DEFS = [
+  { id: 'cathedral', name: 'The Blue Cathedral', parent: 'strip', r0: -230, r1: 250, side: 1, off: 84, theme: 'ice', surf: 2, note: 'an ice cave the ski patrol denies' },
+  { id: 'penguins', name: 'Penguin Parliament', parent: 'ridge', r0: 220, r1: 720, side: -1, off: 100, theme: 'ice', note: 'the motion carries' },
+  { id: 'shrine', name: 'The Red Gates', parent: 'culdesac', r0: 280, r1: 800, side: 1, off: 100, theme: 'backcountry', note: 'bow, then send it' },
+  { id: 'yeti', name: "Yeti's Man Cave", parent: 'mach', r0: 480, r1: 1000, side: -1, off: 110, theme: 'backcountry', note: 'he is not mad, just disappointed' },
+  { id: 'moontub', name: 'Moon Tub', parent: 'tinsel', r0: 1230, r1: 1760, side: 1, off: 110, theme: 'forest', note: 'clothing optional, helmet required' },
+  { id: 'stash', name: 'The Locals Stash', parent: 'main', r0: 1720, r1: 2130, side: 1, off: 100, theme: 'park', note: 'you did not see this' },
+  { id: 'liftline', name: 'The Forgotten Lift', parent: 'aurora', r0: 2170, r1: 2720, side: 1, off: 100, theme: 'forest', note: 'still waiting for the 4 pm chair' },
+  { id: 'saucer', name: 'The Lost Saucer', parent: 'pratfall', r0: 2330, r1: 2860, side: -1, off: 110, theme: 'forest', note: 'weather balloon' },
+  { id: 'ghosttrain', name: 'Ghost Train', parent: 'bones', r0: 2360, r1: 2880, side: 1, off: 100, theme: 'forest', note: 'delayed since 1974' },
+  { id: 'drivein', name: 'Sunset Drive-In', parent: 'coaster', r0: 2380, r1: 2900, side: -1, off: 110, theme: 'suburb', note: 'tonight: static' },
+  { id: 'galleon', name: 'The Frozen Galleon', parent: 'icicle', r0: 2470, r1: 3000, side: 1, off: 110, theme: 'ice', surf: 2, note: 'wrong mountain, captain' },
+  { id: 'stones', name: 'Stoned Henge', parent: 'mach', r0: 2580, r1: 3030, side: 1, off: 110, theme: 'backcountry', note: 'nobody remembers building it' },
+];
+for (const d of SECRET_DEFS) ALT_DEFS.push(Object.assign({ width: 15, difficulty: 2, color: '#F2C230', secret: true, blurb: d.note, seq: ['K1', 'RO'], gap: 60 }, d));
 for (const a of ALT_DEFS) {
   const par = TRAIL_DEFS.find(t => t.id === a.parent);
   TRAIL_DEFS.push(Object.assign({ surf: par.surf, smooth: 36, bankK: 10, minSlope: 0.05, crest: 160, from: par.from, to: par.to, alt: true }, a));
 }
 // alternate line centre line: the parent offset sideways with smooth split / rejoin ramps
 function altXZ(t) {
-  const Pp = PATHS[t.parent], s0 = sAtR(Pp, t.r0), s1 = sAtR(Pp, t.r1), L = s1 - s0, ramp = Math.min(170, L * 0.32), out = [];
+  const Pp = PATHS[t.parent], s0 = sAtR(Pp, t.r0), s1 = sAtR(Pp, t.r1), L = s1 - s0, ramp = t.secret ? L * 0.47 : Math.min(170, L * 0.32), out = [];
   const sm = x => { x = clamp(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
   for (let k = 0, n = Math.ceil(L / 14); k <= n; k++) {
     const s = s0 + L * k / n, q = pathAt(Pp, s), o = t.side * t.off * sm((s - s0) / ramp) * sm((s1 - s) / ramp);
@@ -1437,24 +1526,32 @@ function altXZ(t) {
 
 // ---- course scripts for every run (gap = metres of open snow between one hit's footprint and the next)
 const COURSES = {
-  main: { gap: 62, theme: 'resort', lights: 1, sections: [[112, 'Summit Deck', 'resort'], [640, 'Gondola Bowl', 'resort'], [1180, 'Alpenglow Main Street', 'village'], [1640, 'Yard Run', 'park'], [2320, 'Bottom Town Sprint', 'resort']],
+  main: { gap: 62, theme: 'resort', lights: 1, sections: [[-620, 'The Crown', 'ice'], [130, 'Summit Deck', 'resort'], [640, 'Gondola Bowl', 'resort'], [1180, 'Alpenglow Main Street', 'village'], [1640, 'Yard Run', 'park'], [2320, 'Bottom Town Sprint', 'resort']],
     seq: ['K2', 'RO', 'RD2', 'W>', 'K1', 'GAN', 'BX<', 'H>', 'RO', 'K3', 'RK<', 'W<', 'BUS', 'RB>', 'SP', 'K2', 'CNT', { k: 'TUN', name: 'Gondola Snowshed', len: 80 }, 'BST', 'RL>', { k: 'GAP', name: 'Big Dig', fill: 'bus' }] },
-  skyline: { gap: 70, theme: 'park', lights: 1, sections: [[112, 'Cloud Nine Drop', 'backcountry'], [1000, 'Cloud Nine Shoulder', 'park'], [2000, 'Cannon Run-in', 'park']],
+  skyline: { gap: 70, theme: 'park', lights: 1, sections: [[-620, 'The Crown', 'ice'], [130, 'Cloud Nine Drop', 'backcountry'], [1000, 'Cloud Nine Shoulder', 'park'], [2000, 'Cannon Run-in', 'park']],
     seq: ['K3', 'RO', 'H>', 'K2', 'RL<', 'W>', 'K3', 'H<', 'RO', 'BST', 'RD2'] },
-  halo: { gap: 70, theme: 'park', sections: [[112, 'Halo Drop', 'backcountry'], [900, 'Halo Shoulder', 'park']], seq: ['K2', 'RO', 'H<', 'K3', 'RD>', 'W<', 'BX>'] },
+  halo: { gap: 70, theme: 'park', sections: [[-620, 'The Crown', 'ice'], [130, 'Halo Drop', 'backcountry'], [900, 'Halo Shoulder', 'park']], seq: ['K2', 'RO', 'H<', 'K3', 'RD>', 'W<', 'BX>'] },
   park: { gap: 20, theme: 'park', lights: 1, seq: ['RK<', 'BX>', 'RB<', 'RD>'] },
   rails: { gap: 16, theme: 'park', lights: 1, start: 40, seq: ['RD<', 'RK>', 'BX<', 'RB>', 'RL<', 'BX>', 'RK<', 'RD2', 'RB<', 'BUS'] },
-  glacier: { gap: 56, theme: 'ice', sections: [[112, 'Skyfall Glacier', 'ice']], seq: ['K2', 'W>', 'RO', 'H<', 'W<', 'RO', 'K1'] },
-  ridge: { gap: 60, theme: 'industrial', lights: 1, sections: [[112, 'Signal Ridge', 'backcountry'], [820, 'The Array', 'industrial'], [2000, 'Relay Yard', 'industrial']],
+  glacier: { gap: 56, theme: 'ice', sections: [[-620, 'The Crown', 'ice'], [130, 'Skyfall Glacier', 'ice']], seq: ['K2', { k: 'TUN', name: 'Throat of the Glacier', len: 90 }, 'W>', { k: 'GAP', name: 'Mind the Crevasse', fill: 'ice' }, 'RO', 'H<', 'W<', 'RO', 'K1'] },
+  ridge: { gap: 60, theme: 'industrial', lights: 1, sections: [[-620, 'The Crown', 'ice'], [130, 'Signal Ridge', 'backcountry'], [820, 'The Array', 'industrial'], [2000, 'Relay Yard', 'industrial']],
     seq: ['GAN', 'K2', 'RD2', 'CNT', 'W>', 'RO', 'K3', 'BX<', 'CYD', 'H>', 'RK>', { k: 'TUN', name: 'Dish Tunnel', len: 80 }, 'RO', 'BUS', 'K2', 'RB<', 'W<'] },
   gulch: { gap: 52, theme: 'canyon', canyonOk: 1, sections: [[1060, 'Slush Gulch', 'canyon']], seq: ['RO', 'LOG', 'K1', 'BUS', 'RD>', 'RO', { k: 'TUN', name: 'Mine Tunnel', len: 70, mine: 1 }, 'LOG<', 'K2'] },
   quarry: { gap: 52, theme: 'industrial', lights: 1, sections: [[1620, 'Ironside Quarry', 'industrial']], seq: ['CNT', 'K1', 'RD<', 'CYD', 'RO', 'BX>', 'W<', 'LOG>'] },
-  pratfall: { gap: 72, theme: 'backcountry', sections: [[112, 'Razorback Bowl', 'backcountry'], [1500, 'Knife Edge', 'backcountry']], seq: ['LIP', 'PIL', 'RO', 'DROP', 'LIP', 'PIL', 'W>', 'RO', 'H<'] },
-  tinsel: { gap: 52, theme: 'forest', sections: [[112, 'Pinecrest Top', 'backcountry'], [1040, 'Pinecrest Glades', 'forest']], seq: ['LOG', 'RO', 'W>', 'K1', 'LOG<', 'RO', 'W<', 'H>'] },
-  turbine: { gap: 64, theme: 'industrial', lights: 1, sections: [[230, 'Turbine Ridge', 'backcountry'], [1000, 'Wind Farm', 'industrial']], seq: ['K2', 'RD2', 'RO', 'GAN', 'W<', 'K2', 'RK>', 'RO', 'CNT', 'H>', 'BX<'] },
-  culdesac: { gap: 60, theme: 'suburb', lights: 1, sections: [[112, 'West Face', 'resort'], [1760, 'Cul-de-Sac Hills', 'suburb']], seq: ['CAR', 'K2', 'RD<', 'RO', 'W>', 'BUS', 'H<', 'RO', 'BX>', 'K1', 'CAR', 'W<', 'RL>'] },
+  pratfall: { gap: 72, theme: 'backcountry', sections: [[-620, 'The Crown', 'ice'], [130, 'Razorback Bowl', 'backcountry'], [1500, 'Knife Edge', 'backcountry']], seq: ['LIP', 'PIL', 'RO', 'DROP', 'LIP', 'PIL', 'W>', 'RO', 'H<'] },
+  tinsel: { gap: 52, theme: 'forest', sections: [[-620, 'The Crown', 'ice'], [130, 'Pinecrest Top', 'backcountry'], [1040, 'Pinecrest Glades', 'forest']], seq: ['LOG', 'RO', 'W>', 'K1', 'LOG<', 'RO', 'W<', 'H>'] },
+  turbine: { gap: 64, theme: 'industrial', lights: 1, sections: [[-620, 'The Crown', 'ice'], [230, 'Turbine Ridge', 'backcountry'], [1000, 'Wind Farm', 'industrial']], seq: ['K2', 'RD2', 'RO', 'GAN', 'W<', 'K2', 'RK>', 'RO', 'CNT', 'H>', 'BX<'] },
+  culdesac: { gap: 60, theme: 'suburb', lights: 1, sections: [[-620, 'The Crown', 'ice'], [130, 'West Face', 'resort'], [1760, 'Cul-de-Sac Hills', 'suburb']], seq: ['CAR', 'K2', 'RD<', 'RO', 'W>', 'BUS', 'H<', 'RO', 'BX>', 'K1', 'CAR', 'W<', 'RL>'] },
   chutes: { gap: 50, theme: 'backcountry', seq: ['PIL', 'RO', 'LIP', 'PIL'] },
-  icicle: { gap: 64, theme: 'ice', lights: 1, sections: [[112, 'Icicle Bowl', 'ice'], [1900, 'Frostbite Run', 'ice']], seq: ['K2', 'W<', 'RO', 'RD>', 'H>', 'W>', 'K3', 'RO', 'BX<', 'BST'] },
+  icicle: { gap: 64, theme: 'ice', lights: 1, sections: [[-620, 'The Crown', 'ice'], [130, 'Icicle Bowl', 'ice'], [1900, 'Frostbite Run', 'ice']], seq: ['K2', 'W<', 'RO', 'RD>', 'H>', 'W>', 'K3', 'RO', 'BX<', 'BST'] },
+  mach: { gap: 120, theme: 'speed', lights: 1, sections: [[-620, 'The Crown', 'ice'], [150, 'Terminal Velocity', 'speed'], [2000, 'Red Line', 'speed']], seq: ['BST', 'RO', 'BST', 'K3', 'BST', 'RO', 'GAN', 'BST', 'K2'] },
+  strip: { gap: 62, theme: 'resort', lights: 1, sections: [[-620, 'The Crown', 'ice'], [200, 'Uptown Express', 'resort']], seq: ['K2', 'W>', 'RO', 'BST', 'H<', 'RD2', 'K3', 'W<', 'RO', { k: 'GAP', name: 'Toll Booth', fill: 'cars' }] },
+  bonk: { gap: 10, theme: 'city', lights: 1, start: 40, seq: ['RD2', 'BX<', 'RB>', 'RK2', 'BX>', 'RD2'] },
+  bonkjib: { gap: 9, theme: 'city', lights: 1, start: 40, seq: ['RL<', 'BUS', 'K1', 'RK>', 'W<', 'BX2', 'K2', 'CNT', 'RB<', 'K1', 'RL2', 'W>', 'K2', 'SP', 'RK<', 'CAR', 'BX>', 'K2', 'LOG2'] },
+  bonkpipe: { gap: 14, theme: 'city', lights: 1, start: 40, seq: ['RB2', 'K2', 'BX2'] },
+  coaster: { gap: 54, theme: 'carnival', lights: 1, sections: [[-620, 'The Crown', 'ice'], [200, 'Clown Alley', 'backcountry'], [1180, 'Frostland', 'carnival']], seq: ['K2', 'RO', 'W>', 'BX<', 'H<', 'RB2', 'RO', 'K2', 'W<', 'BST'] },
+  bones: { gap: 56, theme: 'bones', sections: [[-620, 'The Crown', 'ice'], [200, 'Spire Traverse', 'backcountry'], [1150, 'The Boneyard', 'bones']], seq: ['K2', 'RO', 'H>', 'LOG<', 'W<', 'K2', 'RO', 'LOG2', 'H<', 'W>'] },
+  aurora: { gap: 50, theme: 'ice', canyonOk: 1, lights: 1, sections: [[-620, 'The Crown', 'ice'], [200, 'Aurora Drop', 'ice'], [1000, 'Aurora Gully', 'aurora']], seq: ['W<', 'K2', 'RO', { k: 'TUN', name: 'The Blue Tube', len: 80 }, 'W>', 'H<', 'RO', 'K1', 'RD>', 'SP'] },
   rooftop: { gap: 30, theme: 'village', seq: ['RD<', 'BX>'] },
   highroad: { gap: 150, theme: 'cat', seq: ['RO', 'BX>', 'RO', 'K1'] },
   cloudroad: { gap: 150, theme: 'cat', seq: ['RO', 'RD<', 'RO', 'K1'] },
@@ -1471,13 +1568,13 @@ const FOOT = { RO: [14, 76], K1: [12, 40], K2: [15, 52], K3: [19, 66], H: [14, 4
   CNT: [6, 24], CAR: [6, 14], BX: [6, 20], RD: [6, 26], RK: [6, 30], RB: [6, 26], RL: [6, 44], LOG: [6, 22], GAN: [8, 14], CYD: [6, 64], BST: [4, 76], LIP: [14, 40], DROP: [10, 46], PIL: [4, 30] };
 const KNAMES = { resort: ['Booter', 'Step-Up', 'Table Top', 'Corduroy Kicker', 'Send Ramp'], park: ['Pro Jump', 'Money Booter', 'Big Table', 'Sky Ramp', 'Launch Pad'], industrial: ['Pallet Kicker', 'Crate Jump', 'Rebar Ramp', 'Loading Dock'],
   backcountry: ['Wind Lip', 'Natural Hip', 'Cornice Kick', 'Pow Booter'], forest: ['Stump Jump', 'Root Kicker', 'Log Booter'], ice: ['Ice Ramp', 'Serac Kicker', 'Crystal Jump'], canyon: ['Slush Ramp', 'Mud Booter'],
-  suburb: ['Driveway Kicker', 'Snowbank Hit', 'Hedge Hop'], village: ['Chalet Hop'], cat: ['Cat-Track Hop', 'Side Hit'] };
+  suburb: ['Driveway Kicker', 'Snowbank Hit', 'Hedge Hop'], village: ['Chalet Hop'], cat: ['Cat-Track Hop', 'Side Hit'], speed: ['Afterburner', 'Mach One', 'Speed Bump'], city: ['Kerb Hop', 'Loading Bay'], carnival: ['Whoopee Ramp', 'Bumper Hop', 'Ticket Booth'], bones: ['Femur Flip', 'Vertebreaker'], aurora: ['Glow Stick', 'Prism Pop'] };
 const COURSE_RAILS = [];   // { pts: [[x, z, h, mode]], kind, color, name }  mode 'g' = ground + h, 'p' = previous point + h
 const RING_REQ = [];       // rings whose height needs the finished terrain: { x, z, up, name, big }
 const MARKERS = [];        // edge poles { x, z, color, flag }
 const COURSE_LOG = {};     // per trail: list of placed hits
 const COURSE_SECTIONS = [];
-const RAIL_COL = { rail: '#C8372D', box: '#F2C230', log: '#8A5A3B', pipe: '#9FB3C8', kink: '#3E7CC4', rainbow: '#E8413C', ice: '#6FB3D9', fence: '#F6F0E1' };
+const RAIL_COL = { rail: '#C8372D', box: '#F2C230', log: '#8A5A3B', pipe: '#9FB3C8', kink: '#3E7CC4', rainbow: '#E8413C', ice: '#6FB3D9', fence: '#F6F0E1', coaster: '#FF2FB9' };
 
 function trailOcc(id, why) {
   const Pth = PATHS[id], def = TRAIL_DEFS.find(t => t.id === id), spec = COURSES[id], n = Math.ceil(Pth.len / 4) + 1, occ = new Uint8Array(n);
@@ -1485,6 +1582,7 @@ function trailOcc(id, why) {
   const family = [id]; if (def.alt) family.push(def.parent); for (const a of ALT_DEFS) if (a.parent === id) family.push(a.id);
   const hw = def.width / 2;
   if (def.alt) { block(0, def.ramp * 0.55, 'split'); block(Pth.len - def.ramp * 0.55, Pth.len, 'join'); }
+  if (def.secret) block(Pth.len / 2 - 40, Pth.len / 2 + 40, 'secret');
   block(0, 50, 'start'); block(Pth.len - 60, Pth.len, 'end');
   let bx0 = 1e9, bz0 = 1e9, bx1 = -1e9, bz1 = -1e9; for (let i = 0; i < Pth.n; i += 4) { bx0 = Math.min(bx0, Pth.X[i]); bx1 = Math.max(bx1, Pth.X[i]); bz0 = Math.min(bz0, Pth.Z[i]); bz1 = Math.max(bz1, Pth.Z[i]); }
   for (let i = 0; i < n; i++) {
@@ -1538,12 +1636,12 @@ function authorCourses() {
       else { s += 12; miss++; }
       k++;
     }
-    if (!def.cat && !spec.noBerm) addBerms(id, Pth, def, spec, R);
+    if (!def.cat && !def.secret && !spec.noBerm) addBerms(id, Pth, def, spec, R);
   }
 }
 // continuous snow berms along both edges of a run: the course reads as a corridor (SSX style) and every edge is a little
 // bank to carve into; broken at junctions, roads, walls, tunnels and now and then so you can always duck out
-const HITR = {}, BERM_H = { resort: 2.4, park: 2.8, industrial: 2.6, backcountry: 2.2, forest: 2.4, ice: 3, suburb: 2, village: 0, canyon: 0, cat: 0 };
+const HITR = {}, BERM_H = { resort: 2.4, park: 2.8, industrial: 2.6, backcountry: 2.2, forest: 2.4, ice: 3, suburb: 2, village: 0, canyon: 0, cat: 0, speed: 1.8, city: 0, carnival: 2.4, bones: 2.4, aurora: 0 };
 function addBerms(id, Pth, def, spec, R) {
   const why = []; trailOcc(id, why);
   const n = Math.ceil(Pth.len / 4) + 1, bad = new Uint8Array(n);
@@ -1603,7 +1701,7 @@ function placeHit(id, Pth, s, kind, size, lane, tok, theme, R, q) {
       return true;
     }
     case 'W': {
-      const sd = lane || 1, L = 56, ice = theme === 'ice';
+      const sd = lane || 1, L = 56, ice = theme === 'ice' || theme === 'aurora';
       SETPIECES.push({ t: 'bank', trail: id, s0: s, s1: s + L, side: sd, inset: hw - 2, R: 9, H: 6, top: 3, back: 12, surf: ice ? 2 : 6, name: nm || (ice ? 'Ice Wall' : 'Wall Ride') });
       // boards along the top of the wall + a ring line up the face
       for (let u = 6; u < L - 4; u += 10) { const [bx, bz, qq] = ptAt(Pth, s + u, sd * (hw - 2 + 8.6)); P(ice ? 'ice_crystal' : 'wallride', bx, bz, qq.hd + (sd > 0 ? Math.PI / 2 : -Math.PI / 2), { length: 10, seed: (u | 0) + (s | 0), scale: ice ? 1.4 : 1 }, { clear: 0, noCollide: true }); }
@@ -1633,10 +1731,10 @@ function placeHit(id, Pth, s, kind, size, lane, tok, theme, R, q) {
       return true;
     }
     case 'TUN': {
-      const L = tok.len || 80, nmT = nm || 'Snowshed', mine = !!tok.mine, tw = Math.min(hw + 1, 9);
-      SETPIECES.push({ t: 'bank', trail: id, s0: s, s1: s + L, both: true, inset: tw, R: 1.2, H: 8, top: 7, back: 18, tap: 10, surf: mine ? 3 : 6, name: nmT, tunnel: true });
-      for (let u = 0; u < L; u += 10) { const [tx, tz, qq] = ptAt(Pth, s + u + 5, 0); P(mine ? 'mine_roof' : 'snowshed', tx, tz, qq.hd, { width: tw * 2 + 2, length: 10.4, seed: u, lights: (u / 10) % 2 === 0 }, { clear: 0, noCollide: true, roofOf: 8 }); }
-      for (const [u, flip] of [[0, 0], [L, 1]]) { const [tx, tz, qq] = ptAt(Pth, s + u, 0); P('tunnel_portal', tx, tz, qq.hd + (flip ? Math.PI : 0), { width: tw * 2 + 2, height: 8, text: nmT.toUpperCase(), seed: u, mine }, { clear: 0, noCollide: true, roofOf: 0 }); }
+      const L = tok.len || 80, nmT = nm || 'Snowshed', mine = !!tok.mine, iced = !mine && (theme === 'ice' || theme === 'aurora'), tw = Math.min(hw + 1, 9);
+      SETPIECES.push({ t: 'bank', trail: id, s0: s, s1: s + L, both: true, inset: tw, R: 1.2, H: 8, top: 7, back: 18, tap: 10, surf: mine ? 3 : iced ? 2 : 6, name: nmT, tunnel: true });
+      for (let u = 0; u < L; u += 10) { const [tx, tz, qq] = ptAt(Pth, s + u + 5, 0); P(mine ? 'mine_roof' : iced ? 'ice_roof' : 'snowshed', tx, tz, qq.hd, { width: tw * 2 + 2, length: 10.4, seed: u, lights: (u / 10) % 2 === 0 }, { clear: 0, noCollide: true, roofOf: 8 }); }
+      for (const [u, flip] of [[0, 0], [L, 1]]) { const [tx, tz, qq] = ptAt(Pth, s + u, 0); P('tunnel_portal', tx, tz, qq.hd + (flip ? Math.PI : 0), { width: tw * 2 + 2, height: 8, text: nmT.toUpperCase(), seed: u, mine, iced }, { clear: 0, noCollide: true, roofOf: 0 }); }
       for (const u of [L * 0.3, L * 0.6]) { const [rx, rz] = ptAt(Pth, s + u, 0); RING_REQ.push({ x: rx, z: rz, up: 3.4, name: nmT }); }
       LANDMARKS_LATE.push({ name: nmT, type: 'tunnel', x: q.x, z: q.z });
       return true;
@@ -1717,6 +1815,11 @@ const THEME_DECOR = {
   suburb: [['mailbox', 1], ['lawn_inflatable', 1], ['car', 1], ['picket_fence', 1.4], ['banner_flag', 1]],
   village: [['lamp_post', 2], ['banner_flag', 1]],
   cat: [['flag', 1]],
+  speed: [['speed_sign', 3], ['banner_flag', 4], ['jumbo_screen', 0.5], ['crowd', 0.6]],
+  city: [['banner_flag', 1], ['lamp_post', 2], ['jumbo_screen', 0.4]],
+  carnival: [['string_mast', 3], ['lawn_inflatable', 1.2], ['shop_stall', 1], ['banner_flag', 1.5], ['circus_tent', 0.35]],
+  bones: [['bone_tusk', 3], ['dead_tree', 1.2], ['boulder', 0.8], ['rock', 1]],
+  aurora: [['glow_crystal', 5], ['ice_crystal', 2]],
 };
 const pickW = (R, list) => { let tot = 0; for (const t of list) tot += t[1]; let p = R() * tot; for (const t of list) { p -= t[1]; if (p <= 0) return t[0]; } return list[0][0]; };
 function dressCourses() {
@@ -1726,6 +1829,7 @@ function dressCourses() {
     const def = TRAIL_DEFS.find(t => t.id === id), col = def.color || '#C8372D', cat = !!def.cat, fam = [id];
     if (def.alt) fam.push(def.parent); for (const a of ALT_DEFS) if (a.parent === id) fam.push(a.id);
     // edge poles: a continuous, readable line on both sides
+    if (def.secret) { dressSecret(def, Pth, PATHS[def.parent]); continue; }
     const step = cat ? 44 : def.alt ? 18 : 24;
     for (let s = 30, k = 0; s < Pth.len - 20; s += step, k++) {
       const q = pathAt(Pth, s);
@@ -1739,23 +1843,23 @@ function dressCourses() {
     // section gates (banner arch with the section name) and themed dressing per section
     const secs = spec.sections || [[0, def.name, spec.theme]];
     secs.forEach((sec, i) => {
-      const s0 = spec.alt ? 8 : Math.max(20, sAtR(Pth, sec[0]) + (sec[0] <= 120 ? 40 : 0)), s1 = i + 1 < secs.length ? sAtR(Pth, secs[i + 1][0]) : Pth.len - 20;
+      const s0 = spec.alt ? 8 : Math.max(20, sAtR(Pth, sec[0]) + (sec[0] < -300 ? 40 : 0)), s1 = i + 1 < secs.length ? sAtR(Pth, secs[i + 1][0]) : Pth.len - 20;
       COURSE_SECTIONS.push({ trail: id, name: sec[1], theme: sec[2], s0: Math.round(s0), s1: Math.round(s1) });
       if (!cat && i > 0 || (spec.alt && i === 0)) {
         const q = pathAt(Pth, s0 + (spec.alt ? 70 : 0));
-        if (!nearProp(q.x, q.z, 8)) P('banner_arch', q.x, q.z, q.hd, { text: sec[1].toUpperCase(), length: Math.round(clamp(q.w + 8, 16, 48)) }, { clear: 0, noCollide: true, sectionGate: true });
+        if (!/^Frostland|^The Boneyard/i.test(sec[1]) && !nearProp(q.x, q.z, 8)) P('banner_arch', q.x, q.z, q.hd, { text: sec[1].toUpperCase(), length: Math.round(clamp(q.w + 8, 16, 48)) }, { clear: 0, noCollide: true, sectionGate: true });
       }
       const list = THEME_DECOR[sec[2]] || THEME_DECOR.resort, dstep = cat ? 140 : sec[2] === 'backcountry' ? 50 : 62;
       for (let s = s0 + 20, k = 0; s < s1; s += dstep * (0.7 + 0.6 * R()), k++) {
         const q = pathAt(Pth, s), sd = k % 2 ? 1 : -1, type = pickW(R, list);
         if (ARTTYPES && !KIT[type] && !ARTTYPES.has(resolveType(type).type)) continue;
-        const v = sd * (q.w / 2 + (/container|scaffold|jumbo|crowd|stall/.test(type) ? 12 : 6) + R() * 6), x = q.x + q.dz * v, z = q.z - q.dx * v;
+        const v = sd * (q.w / 2 + (/container|scaffold|jumbo|crowd|stall/.test(type) ? 12 : /circus/.test(type) ? 22 : 6) + R() * 6), x = q.x + q.dz * v, z = q.z - q.dx * v;
         if (hyp(x, z) < 150 || nearTrail(x, z, 3) || nearRoad(x, z, 3) || nearCanyon(x, z, 2) || nearProp(x, z, 6)) continue;
         const face = faceTo(x, z, q.x, q.z);
-        if (/rock|boulder|pine|dead_tree|ice_crystal/.test(type)) { SCATTER_LATE.push({ type, variant: (R() * 3) | 0, x, z, rot: R() * 6.28, s: 0.8 + R() * 0.7, sink: /rock|boulder/.test(type) ? 0.6 : 0.3 }); continue; }
+        if (/^(rock|boulder|pine|pine_snowy|dead_tree|ice_crystal|cliff_rock)$/.test(type)) { SCATTER_LATE.push({ type, variant: (R() * 3) | 0, x, z, rot: R() * 6.28, s: 0.8 + R() * 0.7, sink: /rock|boulder/.test(type) ? 0.6 : 0.3 }); continue; }
         const opts = { seed: (s | 0) + k, variant: k % 4, color: col, length: 12 };
         if (type === 'container') { P('container', x, z, q.hd + (R() < 0.3 ? Math.PI / 2 : 0), opts, { clear: 7, stackOf: R() < 0.4 ? 2 : 1 }); continue; }
-        P(type, x, z, /flag|lamp|fence|banner_flag/.test(type) ? q.hd : face, opts, { clear: /crowd|stall|scaffold|jumbo/.test(type) ? 6 : 2, noCollide: /flag|fence|crowd/.test(type) });
+        P(type, x, z, /flag|lamp|fence|banner_flag/.test(type) ? q.hd : face, opts, { clear: /circus/.test(type) ? 15 : /crowd|stall|scaffold|jumbo/.test(type) ? 6 : 2, noCollide: /flag|fence|crowd/.test(type) });
       }
       // night lights along the lit runs
       if (spec.lights && sec[2] !== 'backcountry') for (let s = s0 + 40, k = 0; s < s1; s += 110, k++) {
@@ -1768,7 +1872,7 @@ function dressCourses() {
   // start huts at every summit drop-in
   for (const t of TRAIL_DEFS) {
     if (t.cat || t.alt || t.from !== 'summit') continue;
-    const P0 = PATHS[t.id], q = pathAt(P0, Math.max(10, sAtR(P0, 112) + 16)), sd = 1, x = q.x + q.dz * sd * (q.w / 2 + 9), z = q.z - q.dx * sd * (q.w / 2 + 9);
+    const P0 = PATHS[t.id], q = pathAt(P0, Math.max(10, sAtR(P0, 112 - UP) + 16)), sd = 1, x = q.x + q.dz * sd * (q.w / 2 + 9), z = q.z - q.dx * sd * (q.w / 2 + 9);
     if (!nearProp(x, z, 5)) P('start_hut', x, z, faceTo(x, z, q.x, q.z), { seed: t.id.length, text: t.name.toUpperCase(), color: t.color }, { clear: 5 });
   }
 }
@@ -1782,11 +1886,11 @@ function authorRibs() {
   const azAt = (t, r) => { const p = t.pts; for (let i = 1; i < p.length; i++) { const ra = p[i - 1][1], rb = p[i][1]; if ((r - ra) * (r - rb) <= 0 && ra !== rb) { const k = (r - ra) / (rb - ra); return p[i - 1][0] + (p[i][0] - p[i - 1][0]) * k; } } return null; };
   for (let a = 0, i = 0; a < 360; a += 4.5, i++) {
     const rib = i % 2 === 0, r0 = 520 + R() * 200, r1 = 2450 + R() * 400;
-    const f = { t: 'rib', a: a + (R() - 0.5) * 1.5, r0, r1, bend: (R() - 0.5) * 6, wig: (R() - 0.5) * 1.6, w: rib ? 44 + R() * 34 : 36 + R() * 20, h: rib ? 9 + R() * 14 : -(6 + R() * 7), p: rib ? 1.4 : 1, att: [] };
+    const f = { t: 'rib', a: a + (R() - 0.5) * 1.5, r0, r1, bend: (R() - 0.5) * 6, wig: (R() - 0.5) * 1.6, w: rib ? 54 + R() * 42 : 46 + R() * 26, h: rib ? 9 + R() * 14 : -(6 + R() * 7), p: rib ? 1.4 : 1, att: [] };
     for (let r = r0; r <= r1 + 1; r += 20) {
       const t = (r - r0) / (r1 - r0), ac = f.a + f.bend * t * t * (3 - 2 * t);
       let k = 1;
-      for (const tr of radial) { const az = azAt(tr, r); if (az == null) continue; const d = Math.abs(adiff(az, ac)) * D2R * r; k = Math.min(k, ss(f.w * 0.45 + tr.width * 0.5, f.w + tr.width * 0.5 + 40, d)); }
+      for (const tr of radial) { const az = azAt(tr, r); if (az == null) continue; const d = Math.abs(adiff(az, ac)) * D2R * (r + UP); k = Math.min(k, ss(f.w * 0.45 + tr.width * 0.5, f.w + tr.width * 0.5 + 40, d)); }
       for (const tr of cats) { const p = tr.pts, a0 = Math.min(...p.map(q => q[0])), a1 = Math.max(...p.map(q => q[0])); if (adiff(ac, a0) < -2 || adiff(ac, a1) > 2) continue; let best = 1e9; for (const q of p) if (Math.abs(adiff(q[0], ac)) < 8) best = Math.min(best, Math.abs(q[1] - r)); k = Math.min(k, ss(40, 140, best)); }
       for (const d of DISTRICTS) if (/village|park|suburb|base/.test(d.id)) { const [dx, dz] = pol(d.az, (d.r0 + d.r1) / 2), [px, pz] = pol(ac, r); k = Math.min(k, ss(d.r * 0.6, d.r * 1.0, hyp(px - dx, pz - dz))); }
       f.att.push(k);
@@ -1796,12 +1900,76 @@ function authorRibs() {
   return out;
 }
 
+// ------------------------------------------------------------------ v15: the new areas
+function authorNew() {
+  const R = rng(1501), over = (id, r, type, o, e) => { const q = onR(id, r); return P(type, q.x, q.z, q.hd, Object.assign({ seed: r | 0, width: Math.round(q.w) + 4 }, o || {}), Object.assign({ clear: 0 }, e || {})); };
+  const flank = (id, r, sd, off, type, o, e) => { const q = onR(id, r), [x, z] = side(q, sd * (q.w / 2 + off)); if (nearTrail(x, z, (e && e.gap) || 4) || nearRoad(x, z, 4) || nearProp(x, z, 4)) return null; return P(type, x, z, faceTo(x, z, q.x, q.z), Object.assign({ seed: (r | 0) + sd * 7 }, o || {}), Object.assign({ clear: 4 }, e || {})); };
+  // ===== the Crown: ice arches over the runs, a sign on every side
+  for (const [id, r] of [['main', -240], ['skyline', -60], ['strip', 60], ['glacier', -290], ['ridge', -40], ['mach', -180], ['pratfall', -250], ['bones', 40], ['tinsel', -110], ['turbine', -270], ['culdesac', -30], ['coaster', -210], ['chutes', -60], ['icicle', -290], ['aurora', 60]]) over(id, r, 'ice_arch', { height: 15 + (Math.abs(r) % 4) });
+  for (const a of [30, 91, 135, 172, 257, 316]) PA('sign', a, -325, null, { text: 'THE CROWN' });
+  // ===== Bonk City
+  { const q = onR('strip', 1440); P('banner_arch', q.x, q.z, q.hd, { text: 'BONK CITY', length: 42 }, { noCollide: true }); }
+  let k = 0;
+  for (let r = 1470; r <= 2960; r += 44) for (const sd of [-1, 1]) { k++; if (r > 2550 && r < 2700) continue; flank('bonk', r + (sd > 0 ? 24 : 0), sd, 17 + (k % 3) * 3, 'city_block', { variant: k * 3 + (r | 0), seed: k }, { clear: 9, gap: 9 }); }
+  for (let r = 1700; r <= 2880; r += 96) { k++; flank('bonkjib', r, 1, 15, 'city_block', { variant: k, seed: k + 2 }, { clear: 9, gap: 9 }); }
+  { const f = megaAtName('Skyscraper'); for (const sd of [-1, 1]) for (const [u, h, v] of [[-2, 46, 1], [f.G + 6, 40, 3]]) { const x = f.x + Math.sin(f.hd) * u + Math.cos(f.hd) * sd * (f.w / 2 + 15), z = f.z + Math.cos(f.hd) * u - Math.sin(f.hd) * sd * (f.w / 2 + 15), p = P('city_block', x, z, f.hd + (sd > 0 ? -Math.PI / 2 : Math.PI / 2), { variant: v, height: h, seed: u > 0 ? 1 : 0 }, { clear: 9, landmark: sd > 0 && u > 0 ? 'The Skyscraper' : null }); p.beacon = '#FF2FB9'; }
+    for (const sd of [-1, 1]) { const u = f.G + 70, x = f.x + Math.sin(f.hd) * u + Math.cos(f.hd) * sd * (f.w / 2 + 44), z = f.z + Math.cos(f.hd) * u - Math.sin(f.hd) * sd * (f.w / 2 + 44); if (!nearTrail(x, z, 4)) { P('grandstand', x, z, faceTo(x, z, f.x + Math.sin(f.hd) * u, f.z + Math.cos(f.hd) * u), { seed: 3 + sd }, { clear: 9 }); P('fireworks_launcher', x + 9, z, 0, { seed: 4 }, { clear: 2 }); } } }
+  for (const f of SETPIECES) if (f.t === 'qp' && /Bonk/.test(f.name)) P('quarterpipe_face', f.x, f.z, f.hd, { seed: 202, scale: 1.25 }, { clear: 0, onQP: f });
+  // ===== Frostland
+  { const p = over('coaster', 1184, 'clown_gate', {}, { clear: 9, noCollide: false, landmark: 'Frostland Gates' }); p.beacon = '#FF2FB9'; }
+  for (const [r, h] of [[1400, 19], [1740, 23], [2240, 20], [2740, 22]]) over('coaster', r, 'coaster_over', { height: h });
+  { const q = onR('coaster', 1580), p = P('coaster_loop', q.x, q.z, q.hd, { radius: q.w / 2 + 4, seed: 1 }, { clear: 0, landmark: 'The Vomit Comet' }); p.beacon = '#FFE330'; }
+  { const q = onR('coaster', 2440); P('coaster_loop', q.x, q.z, q.hd, { radius: q.w / 2 + 3, seed: 2 }, { clear: 0 }); }
+  { const p = flank('coaster', 1660, 1, 46, 'ferris_wheel', { seed: 1301 }, { pad: 14, clear: 22, gap: 20, landmark: 'The Rusty Wheel' }); if (p) p.beacon = '#B98AE0'; }
+  { const p = flank('coaster', 1500, -1, 30, 'drop_tower', {}, { pad: 7, clear: 9, gap: 10, landmark: 'The Plummet' }); if (p) p.beacon = '#FF5040'; }
+  flank('coaster', 1850, -1, 26, 'carousel', {}, { pad: 9, clear: 11, gap: 12 }); flank('coaster', 2320, 1, 28, 'carousel', { seed: 3 }, { pad: 9, clear: 11, gap: 12 });
+  for (const [r, sd, v] of [[1310, 1, 0], [1460, 1, 1], [1700, -1, 1], [2160, -1, 0], [2560, -1, 1], [2650, 1, 0]]) flank('coaster', r, sd, 28, 'circus_tent', { variant: v, scale: 0.9 }, { pad: 13, clear: 15, gap: 14 });
+  for (const [r, sd] of [[1290, -1], [1620, -1], [2050, 1], [2380, -1], [2600, 1]]) flank('coaster', r, sd, 11, 'lawn_inflatable', { variant: r % 4, scale: 3.2 }, { clear: 5, gap: 6 });
+  // two grindable stretches of the old rollercoaster: they start beside the run at knee height and climb over three humps
+  for (const [r, sd, n] of [[1295, 1, 26], [2070, -1, 24], [2470, 1, 20]]) {
+    const Pt = PATHS.coaster, s0 = sAtR(Pt, r), pts = [];
+    for (let i = 0; i <= n; i++) { const t = i / n, q = pathAt(Pt, s0 + i * 9), off = sd * (q.w * 0.3 + (q.w * 0.2 + 4.4) * ss(0.05, 0.3, t) * ss(1, 0.86, t)), [x, z] = side(q, off); pts.push([x, z, i === 0 ? 0.45 : 0.6 + 3 * ss(0.02, 0.3, t) * ss(1, 0.8, t) * (1 + 0.55 * Math.sin(t * 19)), 'g']); }
+    COURSE_RAILS.push({ pts, kind: 'coaster', color: RAIL_COL.coaster, name: 'Rollercoaster' });
+  }
+  // ===== the Boneyard
+  for (const [r0, n, h] of [[1420, 12, 15], [2420, 9, 14]]) { const Pt = PATHS.bones, s0 = sAtR(Pt, r0); for (let i = 0; i < n; i++) { const q = pathAt(Pt, s0 + i * 13), t = Math.sin((i + 0.6) / n * Math.PI); P('bone_rib', q.x, q.z, q.hd, { width: Math.round(q.w * (0.92 + 0.22 * t)), height: h * (0.72 + 0.4 * t), seed: i }, { clear: 0 }); if (i % 3 === 1) RING_REQ.push({ x: q.x, z: q.z, up: 3.4, name: 'Ribs' }); }
+    const p2 = []; for (let i = 0; i < 9; i++) { const q = pathAt(Pt, s0 + 8 + i * 12); p2.push([q.x, q.z, 0.55, 'g']); } COURSE_RAILS.push({ pts: p2, kind: 'log', color: '#FFE7B4', name: 'Backbone' }); }
+  { const p = over('bones', 1660, 'bone_skull', {}, { landmark: 'Old Toothy' }); p.rot += Math.PI; p.beacon = '#6BFF7A'; }   // you ride in between the teeth
+  // ===== Aurora Gully: crystals along both rims
+  { const Pt = PATHS.aurora; for (let s = sAtR(Pt, 1060), i = 0; s < sAtR(Pt, 1900); s += 26, i++) for (const sd of [-1, 1]) { const q = pathAt(Pt, s + sd * 7), [x, z] = side(q, sd * (q.w / 2 + 31 + R() * 10)); if (nearTrail(x, z, 3, ['aurora']) || nearRoad(x, z, 2)) continue; P('glow_crystal', x, z, R() * 6, { variant: (s / 90 | 0) % 4, seed: i * 3 + sd, scale: 1.2 + R() * 1.6 }, { clear: 3 }); } }
+  // ===== Mach Alley: chevron boards and radar signs all the way down
+  { const Pt = PATHS.mach; for (let s = sAtR(Pt, 160), i = 0; s < Pt.len - 80; s += 130, i++) for (const sd of [-1, 1]) { const q = pathAt(Pt, s), [x, z] = side(q, sd * (q.w / 2 + 5)); if (!nearTrail(x, z, 2) && !nearRoad(x, z, 2) && !nearProp(x, z, 4)) P('speed_sign', x, z, q.hd, { seed: i }, { clear: 2 }); }
+    const f = megaAtName('Sound Barrier'); for (const u of [-90, -30]) { const x = f.x + Math.sin(f.hd) * u, z = f.z + Math.cos(f.hd) * u; P('banner_arch', x, z, f.hd, { text: u < -60 ? 'SOUND BARRIER' : 'DO NOT LIFT', length: 48 }, { noCollide: true, clear: 0 }); }
+    for (const sd of [-1, 1]) { const u = f.G + 60, x = f.x + Math.sin(f.hd) * u + Math.cos(f.hd) * sd * (f.w / 2 + 46), z = f.z + Math.cos(f.hd) * u - Math.sin(f.hd) * sd * (f.w / 2 + 46); P('grandstand', x, z, faceTo(x, z, f.x + Math.sin(f.hd) * u, f.z + Math.cos(f.hd) * u), { seed: 7 + sd }, { clear: 9 }); } }
+}
+// one hidden place at the middle of each secret line
+function dressSecret(d, Pt, Par) {
+  const R = rng(d.id.length * 77 + d.id.charCodeAt(0)), mid = Pt.len / 2, at = (ds, off) => { const q = pathAt(Pt, mid + AH + ds), [x, z] = side(q, off); return [x, z, q]; }, w = Pt.E[0][0] / 2, out = d.side, AH = { penguins: 26, yeti: 26, moontub: 20, stash: 12, saucer: 30, ghosttrain: 24, drivein: 24, galleon: 34 }[d.id] || 0;   // out = away from the parent run
+  const put = (type, ds, off, o, e, rot) => { const [x, z, q] = at(ds, off); return P(type, x, z, rot != null ? q.hd + rot : faceTo(x, z, q.x, q.z), Object.assign({ seed: Math.abs(ds * 3 + off) | 0 }, o || {}), Object.assign({ clear: 4 }, e || {})); };
+  // the hint: two small gold flags where the line leaves the parent run
+  for (const s of [d.s0p + d.ramp * 0.42, d.s0p + d.ramp * 0.56]) { const q = pathAt(Par, s), [x, z] = side(q, d.side * (q.w / 2 + 1.5)); P('gold_flag', x, z, q.hd, {}, { clear: 0, noCollide: true }); }
+  switch (d.id) {
+    case 'cathedral': for (let i = -2; i <= 2; i++) put('ice_arch', i * 15, 0, { width: 18, height: 12 + 4 * Math.cos(i * 0.7), seed: i + 5 }, { clear: 0 }, 0); for (let i = 0; i < 10; i++) for (const sd of [-1, 1]) put('glow_crystal', -36 + i * 8, sd * (w + 7 + R() * 6), { variant: i % 3 ? 1 : 0, scale: 1 + R() }); break;
+    case 'penguins': put('podium', 0, out * 15, {}, { pad: 15 }, out > 0 ? Math.PI / 2 : -Math.PI / 2); put('penguin', 0, out * 15, { variant: 1 }, { dy: 1.6, clear: 0, noCollide: true }); for (let row = 0; row < 3; row++) for (let i = 0; i < 9; i++) { const a = -1.3 + i * 0.32, rr = 5.5 + row * 2.4; const [x, z] = at(Math.sin(a) * rr, out * (15 + Math.cos(a) * rr)); const [px, pz] = at(0, out * 15); P('penguin', x, z, faceTo(x, z, px, pz), { variant: 0, seed: i }, { clear: 0, noCollide: true }); } for (const s of [-34, 32]) put('igloo', s, out * 20, {}, { clear: 6 }); break;
+    case 'shrine': for (let i = -6; i <= 6; i++) put('red_gate', i * 9, 0, { seed: i + 9 }, { clear: 0 }, 0); for (const sd of [-1, 1]) for (const s of [-30, 30]) put('snowman', s, sd * (w + 8), { scale: 2 }); break;
+    case 'yeti': put('yeti', 0, out * 22, {}, { pad: 9, clear: 10 }); put('old_tv', -13, out * 14, {}, { clear: 3 }); put('camp_fire', 10, out * 13, {}, { clear: 2 }); put('cave_entrance', 0, out * 36, { scale: 1.4 }, { clear: 8 }); put('mailbox', 16, out * 11, {}); break;
+    case 'moontub': put('hot_tub', 0, out * 16, {}, { pad: 6, clear: 6 }); put('cabin_log', -20, out * 22, {}, { pad: 7, clear: 8 }); put('string_lights', 0, out * 11, { length: 26 }, { clear: 0, noCollide: true }, 0); put('camp_fire', 14, out * 13, {}); put('snowman', 20, -out * 12, { scale: 1.5 }); break;
+    case 'stash': for (const [s, sd, v] of [[-26, 1, 0], [-12, 1, 1], [2, 1, 2], [-20, -1, 2], [-4, -1, 0]]) put('container', s, sd * (w + 7), { variant: v }, { clear: 5, stackOf: v === 1 ? 2 : 1 }, 0); put('couch', 16, out * 12, {}); put('jumbo_screen', 24, out * 16, {}); put('camp_fire', 14, out * 17, {}); put('string_lights', -10, 0, { length: 30 }, { clear: 0, noCollide: true }, 0); railAlong(Pt, mid - 34, 2.6, [[0, 0.5], [10, 1.1], [20, 1.1], [30, 0.5]], 'rainbow', 'Stash Rail'); break;
+    case 'liftline': for (let i = -3; i <= 3; i++) put('old_chair', i * 17, out * 8, { seed: i + 4 }, { clear: 2 }, 0); railAlong(Pt, mid - 56, -out * 1.5, [[0, 0.45], [16, 0.7], [32, 0.7], [48, 1.2], [64, 0.7], [80, 0.7], [96, 1.1], [110, 0.5]], 'pipe', 'The Old Cable'); put('cabin_log', 34, out * 24, {}, { pad: 7, clear: 8 }); break;
+    case 'saucer': put('saucer', 0, out * 21, {}, { pad: 15, clear: 14, dy: 1.5 }); for (let i = 0; i < 6; i++) put('glow_crystal', -30 + i * 9, out * (32 + R() * 12), { variant: 3, scale: 0.7 }); put('sign', -28, w + 4, { text: 'NOTHING TO SEE HERE' }, {}, Math.PI); break;
+    case 'ghosttrain': put('ghost_train', 0, out * 14, {}, { clear: 9 }, 0); put('sign', -30, out * 11, { text: 'PLATFORM 13' }, {}, Math.PI); for (const s of [-24, 24]) put('lamp_post', s, out * 9, {}); break;
+    case 'drivein': put('big_screen', 16, out * 40, {}, { clear: 17 }); for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) { const [x, z] = at(-14 + j * 7, out * (14 + i * 7)), [sx, sz] = at(16, out * 40); P(i === 1 && j === 2 ? 'snowcat' : 'car', x, z, faceTo(x, z, sx, sz), { variant: (i + j) % 4, seed: i * 4 + j }, { clear: 3 }); } put('shop_stall', -26, out * 14, {}); break;
+    case 'galleon': put('galleon', 0, out * 22, {}, { pad: 14, clear: 14 }, 0.5); for (let i = 0; i < 5; i++) put('serac_big', -36 + i * 18, out * (36 + R() * 10), {}, { clear: 6 }); break;
+    case 'stones': for (const s of [-30, 0, 30]) { put('trilithon', s, 0, { seed: s + 40 }, { clear: 0 }, 0); } for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2, [x, z] = at(Math.sin(a) * 26, Math.cos(a) * 20); if (Math.abs(Math.cos(a) * 20) < w + 5) continue; const [cx, cz] = at(0, 0); P('standing_stone', x, z, faceTo(x, z, cx, cz), { seed: i, lintel: i % 3 === 0 }, { clear: 2 }); } for (const sd of [-1, 1]) put('camp_fire', 0, sd * (w + 4), {}); break;
+  }
+}
+
 function slopeAt(x, z) { const dx = sampleH(x + 3, z) - sampleH(x - 3, z), dz = sampleH(x, z + 3) - sampleH(x, z - 3); return hyp(dx, dz) / 6; }
 function scatterPick(R, g) { const tot = g._tot || (g._tot = g.types.reduce((a, t) => a + t[1], 0)); let pick = R() * tot; for (const t of g.types) { pick -= t[1]; if (pick <= 0) return t[0]; } return g.types[0][0]; }
 function scatterTry(R, g, px, pz, out) {
   const rr = hyp(px, pz); if (rr > CLIP_R - 6 || Math.abs(px) > EXT - 4 || Math.abs(pz) > EXT - 4) return;
   const c = cellIdx(px, pz); if (CLR[c] < g.margin) return;
-  const type = scatterPick(R, g), isRock = /rock|boulder|crystal/.test(type);
+  const type = scatterPick(R, g), isRock = /rock|boulder|crystal|serac/.test(type);
   if (!isRock && slopeAt(px, pz) > (g.maxSlope || 1.0)) return;
   if (SURF[c] === 4 || SURF[c] === 2 && !isRock || SURF[c] === 6 && !isRock) return;
   out.push({ type, variant: (R() * 3) | 0, x: px, z: pz, rot: R() * Math.PI * 2, s: lerp(g.scale[0], g.scale[1], R()) });
@@ -1809,17 +1977,17 @@ function scatterTry(R, g, px, pz, out) {
 function scatterAll() {
   const R = rng(4242);
   for (const g of SCATTER_REGIONS) {
-    const [cx, cz] = pol(g.a, g.r), ext = Math.max(g.dr, g.dt) * 1.2;
+    const [cx, cz] = pol(g.a, g.r), gdt = g.dt * TK(g.r), ext = Math.max(g.dr, gdt) * 1.2;
     for (let z = cz - ext; z <= cz + ext; z += g.step) for (let x = cx - ext; x <= cx + ext; x += g.step) {
       const px = x + (R() - 0.5) * g.step * 0.9, pz = z + (R() - 0.5) * g.step * 0.9;
-      const u = hyp(px, pz) - g.r, v = adiff(azOf(px, pz), g.a) * D2R * g.r, q = hyp(u / g.dr, v / g.dt);
+      const u = rOf(px, pz) - g.r, v = adiff(azOf(px, pz), g.a) * D2R * (g.r + UP), q = hyp(u / g.dr, v / gdt);
       if (q > 1 || R() > 1 - q * q * 0.6) continue;
       scatterTry(R, g, px, pz, SCATTER);
     }
   }
   const g = BELT;
   for (let z = -EXT; z <= EXT; z += g.step) for (let x = -EXT; x <= EXT; x += g.step) {
-    const px = x + (R() - 0.5) * g.step * 0.9, pz = z + (R() - 0.5) * g.step * 0.9, r = hyp(px, pz);
+    const px = x + (R() - 0.5) * g.step * 0.9, pz = z + (R() - 0.5) * g.step * 0.9, r = rOf(px, pz);
     if (r < g.r0 || r > g.r1) continue;
     const dens = ss(g.r0, g.r0 + 90, r) * (0.55 + 0.45 * (vnoise(px / 160, pz / 160, 77) * 0.5 + 0.5));
     if (R() > dens) continue;
@@ -1888,10 +2056,15 @@ function gen() {
   if (!ARTTYPES && window.ART && Array.isArray(window.ART.types)) ARTTYPES = new Set(window.ART.types);
   for (const t of TRAIL_DEFS) { if (t.alt) t.xz = altXZ(t); PATHS[t.id] = mkPath(t.xz, 4, [t.width], t.closed); }
   for (const r of ROAD_DEFS) ROADS[r.id] = mkPath(r.xz, 4, [r.width]);
+  for (const c of CANYON_DEFS) if (c.of) { // a gully that shares its trail's own centre line
+    const Pt = PATHS[c.of], out = []; for (let i = 1; i < c.pts.length; i++) { const [, r0, d0, w0] = c.pts[i - 1], [, r1, d1, w1] = c.pts[i]; for (let r = r0; r < r1; r += 30) { const q = atR(Pt, r), t = (r - r0) / (r1 - r0); out.push([q.x, q.z, lerp(d0, d1, t), lerp(w0, w1, t)]); } }
+    const e = c.pts[c.pts.length - 1], q = atR(Pt, e[1]); out.push([q.x, q.z, e[2], e[3]]); c.xz = out;
+  }
   for (const c of CANYON_DEFS) { CANYONS[c.id] = mkPath(c.xz, 4, [0, 12]); CANYONS[c.id].def = c; }
   authorSetPieces();
   COURSE_MODE = true; authorCourses(); COURSE_MODE = false;
   authorProps();
+  authorNew();
   COURSE_MODE = true; dressCourses(); COURSE_MODE = false;
   const RIBS = authorRibs(); st.ribs = RIBS.length;
   { const C = CANYONS.gulch, q = atR(C, 2576); PADS_LATE.push({ x: q.x, z: q.z, r: 44, edge: 90, surf: 2, tw: true, name: 'Slush Reservoir', at: [q.x, q.z] }); }
@@ -1911,7 +2084,7 @@ function gen() {
   for (const r of ROAD_DEFS) if (!r.onTrail) carve(ROADS[r.id], { smooth: 30, bankK: 0, surf: 4, shMin: 7, shK: 0.35, crest: 120 });
   for (const p of ROAD_PADS) applyPad({ x: p.x, z: p.z, r: p.r, edge: 12, surf: p.surf, tilt: p.tilt });
   // 3. trails: cat-tracks and the Valley Loop first (they follow the ground), then freeride lines, groomers, main last
-  const order = ['loop', 'lowline', 'westcat', 'eastcat', 'highroad', 'cloudroad', 'jester', ...ALT_DEFS.map(a => a.id), 'chutes', 'tinsel', 'pratfall', 'culdesac', 'gulch', 'quarry', 'glacier', 'turbine', 'rooftop', 'rails', 'park', 'halo', 'skyline', 'ridge', 'icicle', 'main'];
+  const order = ['loop', 'lowline', 'westcat', 'eastcat', 'highroad', 'cloudroad', 'jester', ...ALT_DEFS.map(a => a.id), 'chutes', 'tinsel', 'pratfall', 'culdesac', 'gulch', 'quarry', 'glacier', 'turbine', 'rooftop', 'rails', 'park', 'halo', 'skyline', 'coaster', 'bones', 'aurora', 'strip', 'bonkpipe', 'bonkjib', 'bonk', 'mach', 'ridge', 'icicle', 'main'];
   for (const t of TRAIL_DEFS) if (order.indexOf(t.id) < 0) order.push(t.id);
   for (const id of order) {
     const t = TRAIL_DEFS.find(d => d.id === id);
@@ -1957,7 +2130,7 @@ function gen() {
   st.tNoise = Math.round(performance.now() - t0);
   // 9. default surfaces
   forAll((c, x, z) => {
-    if (SURF[c] !== 255) return; const r = Math.sqrt(x * x + z * z), h = H[c];
+    if (SURF[c] !== 255) return; const r = rOf(x, z), h = H[c];
     let sid = h > 1160 || r < 840 ? 1 : 0;                                                                                       // alpine powder
     if (r > 280 && r < 3120) {
       const a = azOf(x, z);
@@ -1966,6 +2139,7 @@ function gen() {
       else if (r > 1120 && Math.abs(adiff(a, 95)) < 16) { const dc = Math.abs(adiff(a, 95)) / 16; if (vnoise(x / 60, z / 60, 21) + 0.35 * vnoise(x / 20, z / 20, 22) > 0.25 + dc * 0.55) sid = 3; } // slushy melt near the gulch
       if (sid < 2 && r > 2250 && Math.abs(adiff(a, 119)) < 9 && vnoise(x / 40, z / 40, 25) > -0.2) sid = 3;                     // quarry dirt
     }
+    if (r < 420 && vnoise(x / 70, z / 70, 27) + 0.4 * vnoise(x / 24, z / 24, 28) > -0.25 + ss(150, 420, r) * 0.9) sid = 2;       // the Crown: bare blue glacier ice
     SURF[c] = sid;
   });
   st.tSurface0 = Math.round(performance.now() - t0);
@@ -1983,7 +2157,7 @@ function gen() {
   scatterAll();
   for (const t of SCATTER_LATE) SCATTER.push(t);
   READY = true;
-  authorGameplay();
+  authorGameplay(); TW = null;
   st.terrainMs = Math.round(performance.now() - t0);
 }
 
@@ -2059,23 +2233,34 @@ function gatesAlong(trail, s0, s1, every, slalom) {
 }
 const megaAt = megaAtName;
 function megaEvent(id, name, district, f, extra) {
-  const s0 = Math.max(0, sAtR(PATHS[f.trail], hyp(f.x, f.z)) - f.A - 70);
+  const s0 = Math.max(0, sAtR(PATHS[f.trail], rOf(f.x, f.z)) - f.A - 70);
   const u = f.G + 12 + f.LL * 0.8, fx = f.x + Math.sin(f.hd) * u, fz = f.z + Math.cos(f.hd) * u;
   return Object.assign({ id, name, type: 'bigair', district, trail: f.trail, start: startS(f.trail, s0), finish: { x: r1(fx), z: r1(fz), r: 46 }, timeLimit: 30, targetScore: 12000,
     kicker: { x: r1(f.x), z: r1(f.z), heading: r3(f.hd), lipY: r1(f.lipY), lipHeight: f.Hk, gap: f.G, designSpeed: f.designSpeed, airTime: f.airTime }, mega: true }, extra || {});
 }
 function authorGameplay() {
-  TRAILS_OUT = TRAIL_DEFS.map(trailOut);
+  TRAILS_OUT = TRAIL_DEFS.filter(t => !t.secret).map(trailOut);
   const sp = (id, name, trail, r, district) => { const q = onR(trail, r); return { id, name, x: r1(q.x), z: r1(q.z), heading: r3(q.hd), district, y: r1(height(q.x, q.z)) }; };
   const spS = (id, name, trail, s, district) => { const q = pathAt(PATHS[trail], s); return { id, name, x: r1(q.x), z: r1(q.z), heading: r3(q.hd), district, y: r1(height(q.x, q.z)) }; };
   SPAWNS = [
-    sp('summit', 'Thunderhead Start Deck', 'main', 124, 'summit'),
-    sp('skyline_top', 'Cloud Nine Drop-in', 'skyline', 124, 'summit'),
-    sp('halo_top', 'Halo Line Drop-in', 'halo', 124, 'summit'),
-    sp('glacier_top', 'Skyfall Glacier Top', 'glacier', 130, 'summit'),
-    sp('ridge_top', 'Signal Ridge Top', 'ridge', 124, 'summit'),
-    sp('chutes_top', 'Cornice Chutes Top', 'chutes', 124, 'summit'),
-    sp('turbine_top', 'Turbine Ridge Top', 'turbine', 250, 'summit'),
+    sp('summit', 'Thunderhead Start Deck', 'main', 124 - UP, 'summit'),
+    sp('skyline_top', 'Cloud Nine Drop-in', 'skyline', 124 - UP, 'summit'),
+    sp('halo_top', 'Halo Line Drop-in', 'halo', 124 - UP, 'summit'),
+    sp('glacier_top', 'Skyfall Glacier Top', 'glacier', 130 - UP, 'summit'),
+    sp('ridge_top', 'Signal Ridge Top', 'ridge', 124 - UP, 'summit'),
+    sp('chutes_top', 'Cornice Chutes Top', 'chutes', 124 - UP, 'summit'),
+    sp('turbine_top', 'Turbine Ridge Top', 'turbine', 250 - UP, 'summit'),
+    sp('mach_top', 'Terminal Velocity Top', 'mach', 124 - UP, 'summit'),
+    sp('strip_top', 'Uptown Express Top', 'strip', 124 - UP, 'summit'),
+    sp('coaster_top', 'Frostland Express Top', 'coaster', 124 - UP, 'summit'),
+    sp('bones_top', 'Bone Run Top', 'bones', 124 - UP, 'summit'),
+    sp('aurora_top', 'Aurora Drop-in', 'aurora', 124 - UP, 'summit'),
+    sp('bonk', 'Bonk City Limits', 'strip', 1400, 'bonk'),
+    spS('bonkpipe', 'Bonk Superpipe', 'bonkpipe', 150, 'bonk'),
+    sp('frostland', 'Frostland Gates', 'coaster', 1170, 'frostland'),
+    sp('boneyard', 'The Boneyard', 'bones', 1180, 'boneyard'),
+    sp('auroragully', 'Aurora Gully', 'aurora', 1000, 'aurora'),
+    sp('soundbarrier', 'Sound Barrier Run-in', 'mach', 2120, 'mach'),
     sp('cloudnine', 'Cloud Nine Shoulder', 'skyline', 960, 'cloudnine'),
     sp('bowl', 'Icicle Bowl Rim', 'icicle', 600, 'bowl'),
     sp('village', 'Alpenglow Main Street', 'main', 1200, 'village'),
@@ -2099,30 +2284,37 @@ function authorGameplay() {
   const tl = (id, s0, s1, v) => Math.round((s1 - s0) / (v || 26) * 1.35 + 12);
   const race = (id, name, district, trail, s0, s1, every, rivals, blurb, extra) => Object.assign({ id, name, type: 'race', district, trail, start: startS(trail, s0), finish: finS(trail, s1, 34), gates: gatesAlong(trail, s0 + every * 0.8, s1 - every * 0.5, every, false), timeLimit: tl(trail, s0, s1), rivals, blurb }, extra || {});
   EVENTS = [
-    { id: 'peak2base', name: 'Peak to Base', type: 'race', district: 'summit', trail: 'main', start: startAt('main', 124), finish: fin, gates: gatesAlong('main', 500, L('main') - 160, 400, false), timeLimit: tl('main', 0, L('main')), rivals: 5, blurb: 'The whole mountain in one go: Alpenglow, past The Yard, to the Bottom Town finish.' },
+    { id: 'peak2base', name: 'Peak to Base', type: 'race', district: 'summit', trail: 'main', start: startAt('main', 124 - UP), finish: fin, gates: gatesAlong('main', 500, L('main') - 160, 400, false), timeLimit: tl('main', 0, L('main')), rivals: 5, blurb: 'The whole mountain in one go: Alpenglow, past The Yard, to the Bottom Town finish.' },
+    race('terminal', 'Terminal Velocity', 'mach', 'mach', sR('mach', 124 - UP), L('mach') - 10, 460, 5, 'Summit to valley on the fastest run on the mountain. Tuck, boost, repeat.', { open: true }),
+    { id: 'bonk_slope', name: 'Bonk City Slopestyle', type: 'trick', district: 'bonk', trail: 'bonk', start: startS('bonk', 6), finish: finS('bonk', L('bonk') - 60, 40), timeLimit: 90, targetScore: 32000, open: true, blurb: 'Five jumps, rails in between and the Skyscraper to finish. Biggest score wins.' },
+    megaEvent('skyscraper', 'Skyscraper Big Air', 'bonk', megaAt('Skyscraper'), { targetScore: 16000, open: true, blurb: 'A 38 metre gap between two plywood towers. Clear it.' }),
+    megaEvent('sound_barrier', 'Break the Sound Barrier', 'mach', megaAt('Sound Barrier'), { targetScore: 16000, open: true, blurb: 'The longest gap on the mountain, taken at full speed.' }),
+    race('frostland_express', 'Frostland Express', 'frostland', 'coaster', sR('coaster', 124 - UP), L('coaster') - 10, 420, 5, 'Off the Crown, through the park gates and under the rollercoaster.', { open: true }),
+    race('bone_rush', 'Bone Rush', 'boneyard', 'bones', sR('bones', 124 - UP), L('bones') - 10, 420, 5, 'Round the Static Spire, through the ribs and out between the teeth.', { open: true }),
+    { id: 'aurora_jam', name: 'Aurora Gully Jam', type: 'trick', district: 'aurora', trail: 'aurora', start: startAt('aurora', 960), finish: finAt('aurora', 2200, 34), timeLimit: 80, targetScore: 20000, open: true, blurb: 'Wall to wall in the natural pipe. Everything counts.' },
     megaEvent('cloud_nine', 'Cloud Nine Big Air', 'cloudnine', megaAt('Cloud Nine'), { blurb: 'The shoulder mega kicker under the summit. Point it, pop, and spin something big.' }),
     megaEvent('halo_gap', 'Halo Gap', 'cloudnine', megaAt('Halo Gap'), { targetScore: 13000, blurb: 'Clear the Halo Gap on the north shoulder with the whole valley below you.' }),
     megaEvent('cannon', 'Cannon Shot', 'park', megaAt('The Cannon'), { targetScore: 15000, blurb: 'The biggest kicker on the mountain: a 6 m lip and a 34 m table. Biggest trick wins.' }),
     megaEvent('big_ear', 'Big Ear Launch', 'array', megaAt('Big Ear Launch'), { targetScore: 14000, blurb: 'Fly off the end of Signal Ridge, right past the giant dishes.' }),
     megaEvent('spillway', 'Spillway Send', 'canyon', megaAt('Spillway'), { blurb: 'Rip across the frozen reservoir and launch off the Slush Dam.' }),
     megaEvent('turbine_launch', 'Turbine Launch', 'turbines', megaAt('Turbine Launch'), { targetScore: 13000, blurb: 'Under the spinning blades and off the spine of Turbine Ridge.' }),
-    { id: 'pratfall_jam', name: 'Razorback Freeride', type: 'trick', district: 'cliffs', trail: 'pratfall', start: startAt('pratfall', 124), finish: finAt('pratfall', 2160, 34), timeLimit: 95, targetScore: 26000, blurb: 'Couloirs, the Razorback mega kicker and the Knife Edge Drop. Style counts.' },
+    { id: 'pratfall_jam', name: 'Razorback Freeride', type: 'trick', district: 'cliffs', trail: 'pratfall', start: startAt('pratfall', 124 - UP), finish: finAt('pratfall', 2160, 34), timeLimit: 95, targetScore: 26000, blurb: 'Couloirs, the Razorback mega kicker and the Knife Edge Drop. Style counts.' },
     race('icicle_plunge', 'Icicle Plunge', 'bowl', 'icicle', 0, sR('icicle', 2880), 320, 3, 'Summit to Frostbite Lake through the bowl and the Ice Cave.'),
-    { id: 'cornice_slalom', name: 'Cornice Slalom', type: 'slalom', district: 'summit', trail: 'chutes', start: startAt('chutes', 124), finish: finS('chutes', L('chutes') - 8, 24), gates: gatesAlong('chutes', 60, L('chutes') - 80, 52, true), timeLimit: 70, blurb: 'Snake the flags down the chutes, then drop the cornice into the bowl.' },
+    { id: 'cornice_slalom', name: 'Cornice Slalom', type: 'slalom', district: 'summit', trail: 'chutes', start: startAt('chutes', 124 - UP), finish: finS('chutes', L('chutes') - 8, 24), gates: gatesAlong('chutes', 60, L('chutes') - 80, 56, true), timeLimit: 110, blurb: 'Snake the flags down the chutes, then drop the cornice into the bowl.' },
     { id: 'street_jam', name: 'Alpenglow Street Jam', type: 'trick', district: 'village', trail: 'rooftop', start: startS('rooftop', 4), finish: finS('rooftop', L('rooftop') - 10, 24), timeLimit: 75, targetScore: 18000, blurb: 'Gap the village roofs, grind the rails, score big.' },
     { id: 'bigtop_jam', name: 'Yard Jam', type: 'trick', district: 'park', trail: 'park', start: startS('park', 4), finish: finS('park', L('park') - 6, 34), timeLimit: 75, targetScore: 25000, blurb: 'Jump line, superpipe and the quarterpipe. Anything goes.' },
     { id: 'rail_jam', name: 'Rail Garden Jam', type: 'trick', district: 'park', trail: 'rails', start: startS('rails', 4), finish: finS('rails', L('rails') - 6, 30), timeLimit: 70, targetScore: 16000, blurb: 'Boxes, flat rails and kinks. Link the grinds for the big multipliers.' },
     race('gulch_rush', 'Slush Gulch Rush', 'canyon', 'gulch', 4, L('gulch') - 6, 300, 4, 'Slush, dirt and rock arches, the reservoir and the Spillway.'),
-    race('signal_ridge', 'Signal Ridge Rally', 'array', 'ridge', sR('ridge', 124), L('ridge') - 10, 420, 4, 'Along the crest between the giant dishes, off the Big Ear, down to the valley.'),
+    race('signal_ridge', 'Signal Ridge Rally', 'array', 'ridge', sR('ridge', 124 - UP), L('ridge') - 10, 420, 4, 'Along the crest between the giant dishes, off the Big Ear, down to the valley.'),
     { id: 'tinsel_slalom', name: 'Pinecrest Slalom', type: 'slalom', district: 'forest', trail: 'tinsel', start: startAt('tinsel', 1120), finish: finAt('tinsel', 1980, 22), gates: gatesAlong('tinsel', sR('tinsel', 1180), sR('tinsel', 1940), 48, true), timeLimit: 80, blurb: 'Tight gates through the trees and past the Lantern Tree.' },
     race('culdesac_dash', 'Cul-de-Sac Dash', 'suburb', 'culdesac', sR('culdesac', 1640), sR('culdesac', 3000), 260, 3, 'Down through the Hills: street gaps, mailbox kickers, past the downed blimp.'),
     race('candy_cane', 'Sunside Traverse', 'village', 'eastcat', 4, L('eastcat') - 10, 380, 3, 'All the way round the sunny side: across the head of Slush Gulch and over Signal Saddle to the cliffs.'),
     race('pine_needle', 'Shadowside Dash', 'forest', 'westcat', 4, L('westcat') - 10, 380, 3, 'Round the shady side from Icicle Bowl through the Hills and over Turbine Ridge.'),
     { id: 'lake_loop', name: 'Frostbite Lap', type: 'race', district: 'lake', trail: 'loop', start: (() => { const q = atPol(PATHS.loop, 300, 3150); return { x: r1(q.x), z: r1(q.z), heading: r3(q.hd) }; })(), finish: (() => { const q = atPol(PATHS.loop, 2, 3200); return { x: r1(q.x), z: r1(q.z), r: 46 }; })(),
       gates: (() => { const s0 = nearestS(PATHS.loop, ...pol(300, 3150)).s; return gatesAlong('loop', s0 + 250, Math.min(L('loop') - 80, s0 + 3200), 400, false); })(), timeLimit: 170, rivals: 3, blurb: 'Valley Loop sprint: across Frostbite Lake and round into Bottom Town.' },
-    race('glacier_dash', 'Skyfall Dash', 'glacier', 'glacier', sR('glacier', 124), L('glacier') - 8, 220, 3, 'Summit to the head of Slush Gulch on blue ice, threading the seracs and crevasses.'),
+    race('glacier_dash', 'Skyfall Dash', 'glacier', 'glacier', sR('glacier', 124 - UP), L('glacier') - 8, 220, 3, 'Summit to the head of Slush Gulch on blue ice, threading the seracs and crevasses.'),
     { id: 'quarry_jam', name: 'Quarry Session', type: 'trick', district: 'quarry', trail: 'quarry', start: startS('quarry', 4), finish: finS('quarry', L('quarry') - 10, 30), timeLimit: 90, targetScore: 20000, blurb: 'Terrace hips, ledge drops and the ore hop. Use every step of the quarry.' },
-    race('turbine_run', 'Turbine Ridge Run', 'turbines', 'turbine', sR('turbine', 250), L('turbine') - 10, 420, 4, 'The whole west spur under the turbines, off the Turbine Launch and down to the valley.'),
+    race('turbine_run', 'Turbine Ridge Run', 'turbines', 'turbine', sR('turbine', 250 - UP), L('turbine') - 10, 420, 4, 'The whole west spur under the turbines, off the Turbine Launch and down to the valley.'),
     race('high_road', 'High Road Rally', 'village', 'highroad', 4, L('highroad') - 8, 260, 3, 'Cat-track sprint round the sunny shoulder from Alpenglow to the observatory.'),
     race('cloud_road', 'Cloud Road Dash', 'bowl', 'cloudroad', 4, L('cloudroad') - 8, 300, 3, 'High and fast round the shady shoulder, from the bowl rim to the cliffs.'),
     { id: 'gondola_cut_jam', name: 'Gondola Cut Rail Jam', type: 'trick', district: 'village', trail: 'gondola_cut', start: startS('gondola_cut', 4), finish: finS('gondola_cut', L('gondola_cut') - 10, 30), timeLimit: 45, targetScore: 9000, blurb: 'Down rails, a kink and a rainbow under the gondola. Link every grind.' },
@@ -2143,15 +2335,16 @@ function authorGameplay() {
   for (const q of RING_REQ) RINGS.push({ x: r1(q.x), y: r1(sampleH(q.x, q.z) + q.up), z: r1(q.z), name: q.name, big: !!q.big });
   const ringOn = (tr, r, up, nm) => { const q = onR(tr, r); RINGS.push({ x: r1(q.x), y: r1(height(q.x, q.z) + up), z: r1(q.z), name: nm }); };
   for (const r of [1600, 1700, 1800]) ringOn('icicle', r, 3.2, 'Ice Cave');
-  for (const id of ['tinsel', 'turbine']) { const q = atR(PATHS[id], TRAIN.r); RINGS.push({ x: r1(q.x), y: r1(height(q.x, q.z) + 3.4), z: r1(q.z), name: 'Trestle' }); }
+  for (const id of ['tinsel', 'turbine', 'bones']) { const q = atR(PATHS[id], TRAIN.r); RINGS.push({ x: r1(q.x), y: r1(height(q.x, q.z) + 3.4), z: r1(q.z), name: 'Trestle' }); }
   for (const d of DECKS) RINGS.push({ x: r1(d.x), y: r1((d.y0 + d.y1) / 2 + 3), z: r1(d.z), name: d.name });
   for (const r of [1760, 2000, 2240]) ringOn('gulch', r, 4, 'Arch');
-  { const f = SETPIECES.find(s => s.t === 'pipe'); for (let k = 0; k < 5; k++) { const u = 50 + k * 50, sd = k % 2 ? 1 : -1; RINGS.push({ x: r1(f.x + Math.sin(f.hd) * u + Math.cos(f.hd) * sd * 11), y: r1(lerp(f.y0, f.y1, u / f.len) + f.H + 4), z: r1(f.z + Math.cos(f.hd) * u - Math.sin(f.hd) * sd * 11), name: 'Pipe' }); } }
+  for (const f of SETPIECES) if (f.t === 'pipe') for (let k = 0; 50 + k * 50 < f.len - 20; k++) { const u = 50 + k * 50, sd = k % 2 ? 1 : -1, v = f.floor / 2 + f.R * 0.2; RINGS.push({ x: r1(f.x + Math.sin(f.hd) * u + Math.cos(f.hd) * sd * v), y: r1(lerp(f.y0, f.y1, u / f.len) + f.H + 4), z: r1(f.z + Math.cos(f.hd) * u - Math.sin(f.hd) * sd * v), name: 'Pipe' }); }
   ringOn('chutes', 444, 5, 'Cornice'); ringOn('pratfall', 1950, 6, 'Knife Edge'); ringOn('pratfall', 978, 5, 'Razorback Band');
   for (const id of ['eastcat', 'westcat', 'jester', 'highroad', 'cloudroad', 'lowline']) for (let s = 160; s < PATHS[id].len - 80; s += 240) { const q = pathAt(PATHS[id], s); RINGS.push({ x: r1(q.x), y: r1(height(q.x, q.z) + 2.6), z: r1(q.z), name: 'Traverse' }); }
   for (const r of [600, 900]) ringOn('glacier', r, 3, 'Serac');
   // boost pads on flat or slow sections (never on a mega run-in)
   const boostS = (tr, s) => { const q = pathAt(PATHS[tr], s); BOOSTS.push({ x: r1(q.x), z: r1(q.z), heading: r3(q.hd) }); };
+  SECRETS = SECRET_DEFS.map(d => { const Pt = PATHS[d.id], q = pathAt(Pt, Pt.len / 2); return { id: d.id, name: d.name, note: d.note, x: r1(q.x), y: r1(height(q.x, q.z)), z: r1(q.z), r: 15 }; });
   const boostR = (tr, r) => boostS(tr, sAtR(PATHS[tr], r));
   boostR('main', 1220); boostR('main', 2120); boostR('main', 3000); boostR('park', 1920); boostR('culdesac', 2480); boostR('icicle', 1920); boostR('icicle', 2660);
   boostR('ridge', 1040); boostR('tinsel', 2280); boostR('gulch', 2460); boostR('pratfall', 1800); boostR('rooftop', 1120); boostR('quarry', 2300); boostR('rails', 2000);
@@ -2355,7 +2548,7 @@ function buildProp(type, opts) {
 const CHM = 320, CHN = Math.round((MAXX - MINX) / CHM);
 const chunkOf = (x, z) => clamp(Math.floor((x - MINX) / CHM), 0, CHN - 1) + CHN * clamp(Math.floor((z - MINZ) / CHM), 0, CHN - 1);
 const CULL = []; let PROP_FAR = 1300;
-const TIER_SMALL = /^(netting|wallride|banner_flag|light_pole|pipe_stack|floodlight|boulder|mailbox|picket_fence|fence|lamp_post|car|lawn_inflatable|flag|sign|checkpoint_gate|start_gate|finish_gate|mine_cart|snowman|pool_frozen|shop_stall|rail_candy|rail_flat|string_lights|train_track|fireworks_launcher|kicker_deco|crowd|bus|ice_sculpture|cave_entrance|dead_tree|cliff_rock)$/;
+const TIER_SMALL = /^(speed_sign|string_mast|bone_tusk|glow_crystal|penguin|gold_flag|netting|wallride|banner_flag|light_pole|pipe_stack|floodlight|boulder|mailbox|picket_fence|fence|lamp_post|car|lawn_inflatable|flag|sign|checkpoint_gate|start_gate|finish_gate|mine_cart|snowman|pool_frozen|shop_stall|rail_candy|rail_flat|string_lights|train_track|fireworks_launcher|kicker_deco|crowd|bus|ice_sculpture|cave_entrance|dead_tree|cliff_rock)$/;
 const TIER_BIG = /^(start_hut|house_gingerbread|house_wood|house_suburb|garage|cabin_log|lodge|church_bigtop|circus_tent|gondola_station|weather_station|water_tower|grandstand|billboard|snowcat)$/;
 const TIER_FAR = { small: 300, mid: 950, big: 480 };
 function tierOf(type) { return TIER_SMALL.test(type) ? 'small' : TIER_BIG.test(type) ? 'big' : 'mid'; }
@@ -2386,9 +2579,10 @@ function matKey(m) {
 }
 function geoSig(g) { return Object.keys(g.attributes).sort().map(k => k + g.attributes[k].itemSize + (g.attributes[k].isInterleavedBufferAttribute ? 'i' : '')).join(',') + (g.index ? 'I' : 'N'); }
 // v13: colours, normals and surface data are packed to bytes / shorts after merging (52 -> 28 bytes a vertex)
-function packGeo(g) {
+function packGeo(g, only) {
   const pk = (k, A, item, mul, norm) => { const a = g.attributes[k]; if (!a || !(a.array instanceof Float32Array)) return; const n = a.count, o = new A(n * item), q = a.itemSize, lim = A === Int8Array ? 127 : A === Uint8Array ? 255 : 32767, lo = A === Uint8Array ? 0 : -lim;
     for (let i = 0; i < n; i++) for (let j = 0; j < q; j++) o[i * item + j] = Math.max(lo, Math.min(lim, Math.round(a.array[i * q + j] * mul))); g.setAttribute(k, q === 4 ? new THREE.BufferAttribute(o, item, norm) : new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(o, item), q, 0, norm)); };
+  if (only) { pk(only, Int16Array, 4, 1, false); return g; }
   pk('color', Uint8Array, 4, 255, true); pk('normal', Int8Array, 4, 127, true); pk('aMat', Int16Array, 4, 1, false); return g;
 }
 class Merger {
@@ -2411,6 +2605,7 @@ class Merger {
       const gc = g.clone(); gc.applyMatrix4(o.matrixWorld);
       for (const k of Object.keys(gc.morphAttributes || {})) delete gc.morphAttributes[k];
       gc.groups = [];
+      if (gc.attributes.aMat && gc.attributes.aMat.itemSize === 4) packGeo(gc, 'aMat');
       b.geos.push(gc); b.verts += gc.attributes.position.count;
     });
   }
@@ -2431,11 +2626,12 @@ class Merger {
         if (merged) { packGeo(merged); const m = new THREE.Mesh(merged, b.mat); m.name = 'props_' + b.tier; m.matrixAutoUpdate = false; m.updateMatrix(); merged.computeBoundingSphere(); root.add(m); meshes++; this.cull(m, b.chunk, b.tier); }
         else for (const g of geos) { const m = new THREE.Mesh(g, b.mat); m.matrixAutoUpdate = false; root.add(m); meshes++; }
       }
+      b.geos = null;   // the unmerged copies are only needed here (they used to stay in memory for good)
     }
     const lomat = LOMAT || (LOMAT = (ARTREF && ARTREF.materials && ARTREF.materials.prop) || new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
     for (const [ch, geos] of this.lo) { const mg = THREE.BufferGeometryUtils.mergeBufferGeometries(geos, false); if (!mg) continue; mg.computeBoundingSphere(); const m = new THREE.Mesh(mg, lomat); m.name = 'props_lo'; m.matrixAutoUpdate = false; root.add(m); meshes++; this.cull(m, ch, 'lo'); }
     for (const o of this.loose) { root.add(o); if (!this.global) CULL.push({ x0: o.position.x - 20, x1: o.position.x + 20, z0: o.position.z - 20, z1: o.position.z + 20, objs: [o], far: 700 }); }
-    return meshes + this.loose.length;
+    const nl = this.loose.length; this.buckets.clear(); this.lo.clear(); this.loose = []; return meshes + nl;
   }
 }
 
@@ -2473,6 +2669,8 @@ function makeLo(type, parts, far) {
     add(new THREE.CylinderGeometry(w * 0.03, w * 0.08, h, far ? 3 : 5), C[1], h / 2);
   } else if (/bush/.test(type)) {
     const g = new THREE.IcosahedronGeometry(0.5, 0); g.scale(w, h * 1.1, w); add(g, C[1], h * 0.45);
+  } else if (/serac/.test(type)) {
+    const g = new THREE.CylinderGeometry(0.3, 0.42, 1, far ? 4 : 5); g.rotateY(0.6); g.scale(w, h, w); g.rotateZ(0.1); add(g, C[1], h / 2);
   } else if (/crystal/.test(type)) {
     const g = new THREE.OctahedronGeometry(0.5, 0); g.scale(w * 0.6, h, w * 0.6); add(g, C[1], h / 2);
   } else {
@@ -2485,7 +2683,7 @@ function makeLo(type, parts, far) {
 let LOMAT = null;
 function buildInstanced(root) {
   const groups = new Map();
-  for (const s of SCATTER) { const v = /bush|dead_tree|boulder|cliff_rock|ice_crystal/.test(s.type) ? s.variant % 2 : s.variant % 3, k = s.type + '|' + v; let a = groups.get(k); if (!a) groups.set(k, a = []); a.push(s); }
+  for (const s of SCATTER) { const v = /bush|dead_tree|boulder|cliff_rock|ice_crystal|serac/.test(s.type) ? s.variant % 2 : s.variant % 3, k = s.type + '|' + v; let a = groups.get(k); if (!a) groups.set(k, a = []); a.push(s); }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
   let draws = 0, inst = 0;
   for (const [key, list] of groups) {
@@ -2499,16 +2697,16 @@ function buildInstanced(root) {
     const n = list.length, M = new Float32Array(n * 16), X = new Float32Array(n), Z = new Float32Array(n);
     list.forEach((s, i) => {
       const y = sampleH(s.x, s.z) - (s.sink != null ? s.sink : 0.35) * s.s;
-      e.set(/rock|boulder|crystal/.test(type) ? (hash2(s.x | 0, s.z | 0, 3) - 0.5) * 0.5 : 0, s.rot, 0); q.setFromEuler(e);
+      e.set(/rock|boulder|crystal|serac/.test(type) ? (hash2(s.x | 0, s.z | 0, 3) - 0.5) * 0.5 : 0, s.rot, 0); q.setFromEuler(e);
       pos.set(s.x, y, s.z); scl.setScalar(s.s);
       m4.compose(pos, q, scl); m4.toArray(M, i * 16); X[i] = s.x; Z[i] = s.z;
-      const r = (tcol ? (tcol.r || 0.6) : (type === 'boulder' ? 2.4 : type === 'cliff_rock' ? 3.5 : /pine|dead/.test(type) ? 0.6 : 0)) * s.s;
+      const r = (tcol ? (tcol.r || 0.6) : (type === 'boulder' ? 2.4 : type === 'cliff_rock' ? 3.5 : type === 'serac' ? 3.2 : /pine|dead/.test(type) ? 0.6 : 0)) * s.s;
       if (r > 0 && !/bush/.test(type)) addCollider(s.x, s.z, r, y, ((tcol && tcol.h) || 6) * s.s, type);
     });
     const hi = parts.map(p => { const im = new THREE.InstancedMesh(p.g, p.mat, n); im.count = 0; im.frustumCulled = false; im.matrixAutoUpdate = false; im.userData.scatter = type; im.name = 'scatter_hi'; root.add(im); draws++; return im; });
     const lomat = parts[0].mat && parts[0].mat.vertexColors ? parts[0].mat : (LOMAT || (LOMAT = (ARTREF && ARTREF.materials && ARTREF.materials.prop) || new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })));
     let lo = null, far = null;
-    try { lo = new THREE.InstancedMesh(makeLo(type, parts, false), lomat, n); if (/pine|cliff_rock/.test(type)) far = new THREE.InstancedMesh(makeLo(type, parts, true), lomat, n); } catch (err) { lo = far = null; }
+    try { lo = new THREE.InstancedMesh(makeLo(type, parts, false), lomat, n); if (/pine|cliff_rock|serac/.test(type)) far = new THREE.InstancedMesh(makeLo(type, parts, true), lomat, n); } catch (err) { lo = far = null; }
     for (const [im, nm] of [[lo, '_lo'], [far, '_far']]) if (im) { im.frustumCulled = false; im.matrixAutoUpdate = false; im.userData.scatter = type + nm; im.name = 'scatter' + nm; root.add(im); draws++; }
     LODSETS.push({ M, X, Z, n, hi, lo, far });
     inst += n;
@@ -2554,7 +2752,7 @@ const KIT_ALIAS = {
   netting: ['netting', ['safety_net', Math.PI / 2], 'race_netting', 'b_net'], pipe_stack: ['pipe_stack', 'pipes'],
   gantry: ['gantry', 'course_gantry', ['light_rig', 0, o => ({ length: (o.width || 24) + 2.4 })]],
 };
-const KIT_ONLY = new Set(['snowshed', 'mine_roof', 'tunnel_portal']);   // shaped to MAP's own terrain cuts: always MAP geometry
+const KIT_ONLY = new Set(['snowshed', 'mine_roof', 'ice_roof', 'tunnel_portal']);   // shaped to MAP's own terrain cuts: always MAP geometry
 function resolveType(type) {
   if (KIT_ONLY.has(type)) return { type, kit: true };
   const al = KIT_ALIAS[type];
@@ -2584,6 +2782,15 @@ class Kit {
     g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())));
     return this._put(g, hex, this.g, (ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
   }
+  // a chunk of ice or bone: a jittered block with flat faces
+  ice(w, h, d, hex, x, y, z, seed, rx, rz) {
+    const g = new THREE.BoxGeometry(w, h, d, 1, 2, 1).toNonIndexed(), a = g.attributes.position.array;
+    for (let i = 0; i < a.length; i += 3) { const kx = Math.round(a[i] * 9), ky = Math.round(a[i + 1] * 9), kz = Math.round(a[i + 2] * 9), up = a[i + 1] / h + 0.5, n = q => hash2(kx * 7 + q, ky * 13 + kz * 31, 60 + (seed | 0)) - 0.5; const t = 1 - up * 0.28; a[i] = a[i] * t + n(1) * w * 0.34; a[i + 1] += up > 0.9 ? n(2) * h * 0.3 : 0; a[i + 2] = a[i + 2] * t + n(3) * d * 0.34; }
+    g.computeVertexNormals(); return this._put(this._ix(g), hex, this.g, x, y, z, rx, 0, rz);
+  }
+  _ix(g) { if (g.index) return g; const n = g.attributes.position.count, a = new Uint16Array(n); for (let i = 0; i < n; i++) a[i] = i; g.setIndex(new THREE.BufferAttribute(a, 1)); return g; }   // every kit part is indexed, so they all merge
+  geo(g, hex, x, y, z, rx, ry, rz, glow) { return this._put(this._ix(g), hex, glow ? this.gl : this.g, x, y, z, rx, ry, rz, glow); }
+  gbeam(ax, ay, az, bx, by, bz, r, hex) { const n = this.g.length; this.beam(ax, ay, az, bx, by, bz, r, hex); if (this.g.length > n) this.gl.push(this.g.pop()); }
   // vertical wall strip through top[i] / bot[i] ([x,y,z] local), outward normal side nrm ([nx, nz]), both faces, cols per segment
   strip(top, bot, nrm, cols, th) {
     const n = top.length, pos = [], col = [], idx = []; th = th || 0.16;
@@ -2650,6 +2857,7 @@ const KIT = {
   },
   tunnel_portal(k, o) { // portal frame at a tunnel mouth: pillars both sides, header with hazard stripes, light bar
     const W = (o.width || 30) + 2, Ht = o.height || 8, mine = o.mine;
+    if (o.iced) { for (const sx of [-1, 1]) { k.ice(4.5, Ht + 7, 4.5, '#BDE8FA', sx * (W / 2 + 1.8), (Ht + 4) / 2 - 1, 0, 3 + sx); k.ice(3, Ht + 1, 3, '#7CC9EE', sx * (W / 2 + 4.6), Ht / 2 - 1, 1.4, 7 + sx); } k.ice(W + 9, 4, 4.4, '#D6F2FC', 0, Ht + 2, 0, 5); for (let x = -W / 2 + 0.8; x < W / 2; x += 1.5) k.cyl(0.02, 0.24, 1 + ((x * 7.3) % 1 + 1) % 1 * 1.6, 4, '#E8F8FF', x, Ht - 0.6, -0.6, Math.PI, 0, 0); return; }
     const c1 = mine ? '#6E4A30' : CONC, c2 = mine ? '#8A5A3B' : '#8C93A0';
     for (const sx of [-1, 1]) { k.box(2.4, Ht + 3, 2.4, c1, sx * (W / 2 + 0.6), (Ht + 3) / 2 - 1, 0); k.box(2.8, 0.6, 2.8, c2, sx * (W / 2 + 0.6), Ht + 2.2, 0); }
     k.box(W + 4.6, 2.6, 2.2, c1, 0, Ht + 1.3, 0); k.box(W + 5.4, 0.9, 2.8, SNOWC, 0, Ht + 2.9, 0);
@@ -2713,6 +2921,117 @@ const KIT = {
     k.collide(0, 0, 3, 3.4);
   },
 };
+Object.assign(KIT, {
+  serac(k, o) { // leaning glacier block, two or three stacked chunks
+    const v = o.variant | 0;
+    k.ice(6.4, 9, 5.6, '#CFEFFB', 0, 3.6, 0, v * 5 + 1, 0.06, 0.08); k.ice(4.2, 6, 3.8, '#8FD3F2', 3.2, 2, 1.4, v * 5 + 2, 0, -0.16);
+    if (v) k.ice(3.6, 11, 3.4, '#E6F7FD', -2.6, 5, -0.8, v * 5 + 3, -0.08, 0.12); k.ice(4.8, 0.9, 4.4, SNOWC, 0.1, 8.2, 0, v * 5 + 4);
+    k.collide(0, 0, 3.4, 9);
+  },
+  ice_roof(k, o) { // glacier tunnel roof, bottom at y = 0
+    const W = (o.width || 30) + 2, L = o.length || 10.4, sd = (o.seed | 0) / 10;
+    k.box(W + 8, 2.2, L + 0.2, '#9BD8F3', 0, 1.1, 0); k.box(W + 10, 1.4, L + 0.3, SNOWC, 0, 2.7, 0);
+    for (const sx of [-1, 1]) k.box(5, 1.6, L, '#7CC9EE', sx * (W / 2 - 1.2), 0.1, 0, 0, 0, sx * 0.55);
+    for (let i = 0; i < 7; i++) { const x = (hash2(i, sd, 5) - 0.5) * W * 0.8, h = 0.8 + hash2(i, sd, 6) * 2; k.cyl(0.02, 0.26, h, 4, '#E8F8FF', x, -h / 2 + 0.1, (hash2(i, sd, 7) - 0.5) * L * 0.8, Math.PI, 0, 0); }
+    if (o.lights) for (const sx of [-1, 1]) k.gbox(0.5, 0.5, 2.2, '#6FE0FF', sx * W * 0.4, -0.3, 0);
+  },
+  ice_arch(k, o) { // natural ice bridge over a run
+    const W = (o.width || 40) / 2, Ht = o.height || 15, n = 11, pts = [];
+    for (let i = 0; i <= n; i++) { const t = i / n, a = Math.PI * t; pts.push([-Math.cos(a) * (W + 3), Math.sin(a) * Ht + (hash2(i, o.seed | 0, 3) - 0.5) * 1.4]); }
+    for (let i = 0; i < n; i++) { const [ax, ay] = pts[i], [bx, by] = pts[i + 1], L = hyp(bx - ax, by - ay) + 2, th = 4 + 2.4 * Math.abs(i - (n - 1) / 2) / n * 2; k.ice(th * 0.8, L, 6, i % 2 ? '#BDE8FA' : '#A2DCF5', (ax + bx) / 2, (ay + by) / 2, 0, i + (o.seed | 0) * 3, 0, -Math.atan2(bx - ax, by - ay)); if (i > 2 && i < n - 3) k.ice(L * 0.9, 1.2, 5, SNOWC, (ax + bx) / 2, (ay + by) / 2 + th * 0.55, 0, i + 40); }
+    for (const sx of [-1, 1]) { k.ice(8, 11, 9, '#8FD3F2', sx * (W + 5), 2, 0, 9 + sx); k.collide(sx * (W + 4.5), 0, 4, 12); }
+    for (let i = 3; i < n - 2; i++) k.cyl(0.02, 0.35, 2.4, 4, '#E8F8FF', pts[i][0], pts[i][1] - 2.6, 1.2, Math.PI, 0, 0);
+  },
+  glow_crystal(k, o) {
+    const c = [['#5BFFD0', '#2FB68F'], ['#7FD3FF', '#3E8FC8'], ['#D79BFF', '#8A56C8'], ['#8CFF9A', '#3FA65A']][(o.variant | 0) % 4], s = (o.scale || 1);
+    for (let i = 0; i < 5; i++) { const a = i * 1.3 + (o.seed | 0), h = (i ? 2.6 + hash2(i, o.seed | 0, 4) * 3 : 7) * s, r = (i ? 1.6 : 0) * s, tl = i ? 0.35 : 0.05; const g = new THREE.CylinderGeometry(0.05, 0.62 * s * (i ? 0.7 : 1.1), h, 5); k.geo(g, i % 2 ? c[1] : c[0], Math.sin(a) * r, h * 0.42, Math.cos(a) * r, Math.cos(a) * tl, 0, -Math.sin(a) * tl, i % 2 === 0); }
+    k.collide(0, 0, 1.6 * s, 6 * s);
+  },
+  speed_sign(k, o) { // big roadside radar board with chevrons
+    const n = (o.seed | 0) % 3; for (const x of [-2, 2]) k.cyl(0.16, 0.2, 5, 5, STEEL, x, 2, 0); k.box(6.6, 4, 0.3, '#FF2E3B', 0, 6, 0); k.box(6, 3.4, 0.36, INK, 0, 6, 0);
+    const c = ['#FFE330', '#FF7A3D', '#5BE14A'][n]; for (let i = 0; i < 3; i++) for (const u of [-1, 1]) k.gbox(0.55, 1.9, 0.2, c, -1.9 + i * 1.9, 6 + u * 0.62, -0.2, 0, 0, u * 0.7); k.collide(0, 0, 0.4, 8);
+  },
+  string_mast(k, o) { k.cyl(0.14, 0.2, 9, 6, '#F6F0E1', 0, 4.5, 0); for (let i = 0; i < 4; i++) k.box(0.42, 1, 0.42, i % 2 ? '#FF2FB9' : '#FFFFFF', 0, 1 + i * 2, 0); for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; k.gsph(0.26, ['#FFD27A', '#FF7ACB', '#7FD3FF'][i % 3], Math.sin(a) * 1.5, 8.6, Math.cos(a) * 1.5); k.beam(0, 9, 0, Math.sin(a) * 1.5, 8.6, Math.cos(a) * 1.5, 0.04, INK); } k.collide(0, 0, 0.5, 9); },
+  city_block(k, o) { // plywood tower block: painted front with lit windows, scaffolding behind
+    const v = o.variant | 0, W = [13, 10, 16, 11][v % 4], Ht = (o.height || [22, 30, 17, 36][v % 4]), c = ['#FF6FA8', '#22C7F0', '#FFE330', '#5BE14A', '#B98AE0', '#FF7A3D'][(o.seed | 0) % 6], d = shadeHex(c, 0.72);
+    k.box(W, Ht, 5, c, 0, Ht / 2 - 1, 0); k.box(W + 0.7, 1, 5.6, INK, 0, Ht - 0.7, 0); k.box(W + 1, 0.6, 5.8, SNOWC, 0, Ht, 0); k.box(W + 0.4, 3.4, 5.3, INK, 0, 0.6, 0);
+    const nx = Math.floor((W - 2) / 2.6), ny = Math.floor((Ht - 7) / 3.2);
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) { const x = (i - (nx - 1) / 2) * 2.6, y = 5 + j * 3.2, h = hash2(i + v * 9, j, 70 + (o.seed | 0)); for (const f of [-1, 1]) if (h > 0.42) k.gbox(1.4, 1.8, 0.12, h > 0.8 ? '#FFE9A8' : '#FFC46B', x, y, f * 2.56); else k.box(1.4, 1.8, 0.12, d, x, y, f * 2.56); }
+    for (const f of [-1, 1]) for (let i = 0; i < 3; i++) k.gbox(W * 0.22, 1.1, 0.14, ['#FF2FB9', '#22C7F0', '#FFE330'][(i + v) % 3], (i - 1) * W * 0.28, 1.4, f * 2.72);
+    if (v % 2) { k.cyl(1.6, 1.6, 2.4, 8, '#8A5A3B', -W * 0.2, Ht + 1.6, 0); k.cyl(0.05, 1.9, 1.4, 8, '#C8372D', -W * 0.2, Ht + 3.4, 0); } else { k.box(W * 0.7, 3.2, 0.3, INK, 0, Ht + 2.2, 0); k.gbox(W * 0.6, 2.2, 0.4, '#FF2FB9', 0, Ht + 2.2, 0); }
+    k.collide(-W / 4, 0, W / 3.4, Ht); k.collide(W / 4, 0, W / 3.4, Ht);
+  },
+  coaster_over(k, o) { // a hill of rollercoaster track crossing over the run
+    const W = (o.width || 34) / 2 + 26, Ht = o.height || 19, n = 22, f = t => Ht * Math.pow(Math.sin(Math.PI * t), 1.3) + 1;
+    let p = null; for (let i = 0; i <= n; i++) { const t = i / n, x = lerp(-W, W, t), y = f(t), z = Math.sin(t * Math.PI * 2) * 3; if (p) { for (const sz of [-1, 1]) k.beam(p[0], p[1], p[2] + sz, x, y, z + sz, 0.24, '#FF2FB9', 6); k.beam(p[0], p[1] - 1.1, p[2], x, y - 1.1, z, 0.3, '#F6F0E1', 6); k.beam(x, y, z - 1, x, y, z + 1, 0.12, '#FFE330'); k.beam(x, y, z, x, y - 1.1, z, 0.1, '#F6F0E1'); }
+      if (i % 2 === 0 && Math.abs(x) > (o.width || 34) / 2 + 3) { for (const sz of [-1, 1]) k.beam(x, y - 1, z, x, -6, z + sz * 4, 0.2, '#F6F0E1'); if (y > 6) k.beam(x, y * 0.5, z - 2, x, y * 0.5, z + 2, 0.12, '#F6F0E1'); }
+      if (i % 3 === 1) k.gsph(0.4, ['#FFD27A', '#FF7ACB', '#7FD3FF'][i % 3], x, y + 0.6, z); p = [x, y, z]; }
+    const t = 0.36, cx = lerp(-W, W, t); for (let j = 0; j < 3; j++) { const u = t + j * 0.055, x = lerp(-W, W, u), y = f(u), r = Math.atan2(f(u + 0.02) - f(u - 0.02), W * 0.08); k.box(3.4, 1.5, 2.2, ['#C8372D', '#FFE330', '#22C7F0'][j], x, y + 1, Math.sin(u * Math.PI * 2) * 3, 0, 0, r); k.box(1.2, 1.2, 1.8, INK, x, y + 1.7, Math.sin(u * Math.PI * 2) * 3, 0, 0, r); }
+    for (const sx of [-1, 1]) k.collide(sx * ((o.width || 34) / 2 + 6), 0, 1.6, 12);
+  },
+  coaster_loop(k, o) { // the big loop, standing across the run: ride through it
+    const Rr = o.radius || 17, n = 34; let p = null;
+    for (let i = 0; i <= n; i++) { const a = i / n * Math.PI * 2, x = Math.sin(a) * Rr, y = Rr - Math.cos(a) * Rr - 2, z = (i / n - 0.5) * 7; if (p) { for (const s2 of [-1, 1]) k.beam(p[0], p[1], p[2] + s2, x, y, z + s2, 0.3, '#FF2FB9', 6); k.beam(p[0] * 1.07, p[1], p[2], x * 1.07, y, z, 0.24, '#F6F0E1', 5); if (i % 2) k.gsph(0.36, i % 4 === 1 ? '#FFE330' : '#7FD3FF', x * 1.04, y, z); } k.beam(x, y, z - 1, x, y, z + 1, 0.13, '#FFE330'); p = [x, y, z]; }
+    for (const sx of [-1, 1]) { k.beam(sx * Rr, Rr - 2, 0, sx * (Rr + 9), -6, 6, 0.35, '#F6F0E1', 6); k.beam(sx * Rr, Rr - 2, 0, sx * (Rr + 9), -6, -6, 0.35, '#F6F0E1', 6); k.beam(sx * Rr * 0.7, Rr * 1.7 - 2, 0, sx * (Rr + 9), -6, 0, 0.3, '#F6F0E1', 6); k.collide(sx * (Rr + 7), 0, 3, 14); }
+  },
+  drop_tower(k, o) {
+    const Ht = 46; for (const x of [-1.6, 1.6]) for (const z of [-1.6, 1.6]) k.cyl(0.2, 0.26, Ht, 5, '#F6F0E1', x, Ht / 2, z); for (let y = 2; y < Ht; y += 4) { k.beam(-1.6, y, -1.6, 1.6, y + 4, -1.6, 0.1, '#B98AE0'); k.beam(1.6, y, 1.6, -1.6, y + 4, 1.6, 0.1, '#B98AE0'); k.gsph(0.4, (y / 4 | 0) % 2 ? '#FF7ACB' : '#FFE330', 1.9, y, -1.9); }
+    k.cyl(4.4, 4.4, 2, 10, '#FF2FB9', 0, Ht * 0.7, 0); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2; k.box(1, 1.6, 0.9, i % 2 ? '#FFE330' : '#22C7F0', Math.sin(a) * 4.9, Ht * 0.7 - 1, Math.cos(a) * 4.9); } k.cyl(0.2, 3.4, 4, 8, '#C8372D', 0, Ht + 1.6, 0); k.gsph(1, '#FF5040', 0, Ht + 4, 0); k.cyl(6, 6.4, 1.6, 12, '#4B3A6E', 0, 0.5, 0); k.collide(0, 0, 6, Ht);
+  },
+  carousel(k, o) {
+    k.cyl(8, 8.4, 1.4, 14, '#B98AE0', 0, 0.4, 0); k.cyl(1.4, 1.6, 7, 8, '#FFE330', 0, 4, 0); for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2; const g = new THREE.CylinderGeometry(0.1, 9.2, 3.6, 14, 1, true, a, Math.PI * 2 / 14); k.geo(g, i % 2 ? '#FF6FA8' : '#FFF8EC', 0, 9, 0); k.gsph(0.3, '#FFD27A', Math.sin(a) * 9, 7.1, Math.cos(a) * 9); }
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2, x = Math.sin(a) * 5.6, z = Math.cos(a) * 5.6; k.cyl(0.08, 0.08, 6, 4, '#FFE330', x, 4, z); k.box(0.8, 1, 2, i % 2 ? '#FFFFFF' : '#22C7F0', x, 2.8 + (i % 3) * 0.5, z, 0, a + Math.PI / 2, 0); k.box(0.4, 1.1, 0.5, i % 2 ? '#FFFFFF' : '#22C7F0', x + Math.cos(a) * 1, 3.7 + (i % 3) * 0.5, z - Math.sin(a) * 1, 0, a + Math.PI / 2, 0); } k.collide(0, 0, 9, 9);
+  },
+  clown_gate(k, o) { // ride into Frostland through the clown's mouth
+    const W = (o.width || 30) / 2 + 4; const face = (r, hx, x, y, z, sx, sy, sz, gl) => { const g = new THREE.SphereGeometry(r, 14, 10); g.scale(sx || 1, sy || 1, sz || 1); k.geo(g, hx, x, y, z, 0, 0, 0, gl); };
+    for (const s2 of [-1, 1]) { k.box(6, 17, 5, '#FFF8EC', s2 * (W + 2), 7, 0); k.box(2.4, 15, 6.2, '#FF1F33', s2 * (W - 1), 6.4, 0); face(5.4, '#FF7A3D', s2 * (W + 7), 18, 0, 1, 1.3, 0.8); k.collide(s2 * (W + 2), 0, 3.6, 16); }
+    k.box(W * 2 + 9, 12, 5, '#FFF8EC', 0, 20, 0); k.box(W * 2, 2.6, 6.4, '#FF1F33', 0, 13.8, 0); for (let x = -W + 2.6; x < W - 1; x += 3.6) k.box(3, 3.2, 1.2, '#FFFFFF', x, 11.6, -2.6);
+    for (const s2 of [-1, 1]) { face(3.4, '#22C7F0', s2 * 8.5, 21.5, -2, 1, 1.25, 0.4); face(2.4, '#FFE330', s2 * 8.5, 21.2, -3, 1, 1.1, 0.4, true); face(0.9, INK, s2 * 8, 21, -4, 1, 1, 0.4); } face(3.4, '#FF2E3B', 0, 17.4, -3.4); face(7, '#FFF8EC', 0, 25, 0, 2, 0.8, 0.35); k.cyl(0.1, 4, 8, 10, '#5BE14A', 0, 33, 0); k.gsph(1.2, '#FF2FB9', 0, 37.4, 0);
+  },
+  bone_rib(k, o) { // one pair of ribs meeting at the spine overhead
+    const W = (o.width || 30) / 2 + 3, Ht = o.height || 15, n = 8;
+    for (const sx of [-1, 1]) { let p = null; for (let i = 0; i <= n; i++) { const a = i / n * Math.PI / 2 * 1.12 - 0.19, x = sx * Math.cos(a) * W * (1 + 0.1 * Math.sin(a * 2)), y = Math.sin(a) * Ht, z = -Math.sin(i / n * 2.6) * 1.8; if (p) k.beam(p[0], p[1], p[2], x, y, z, 0.42 + 0.55 * i / n, i % 2 ? '#FFE7B4' : '#F2CF8E', 7); p = [x, y, z]; } k.collide(sx * (W + 0.4), 0, 1.5, Ht); }
+    const v = new THREE.SphereGeometry(1.9, 8, 6); v.scale(1, 0.9, 1.5); k.geo(v, '#F2CF8E', 0, Ht + 0.5, 0); k.beam(0, Ht + 1, 0, 0, Ht + 5, 1.6, 0.55, '#FFE7B4', 6); for (const sx of [-1, 1]) k.beam(0, Ht + 0.6, 0, sx * 3.4, Ht + 1.8, 0.4, 0.4, '#FFE7B4', 5);
+  },
+  bone_skull(k, o) { // the big one: you come out between the teeth
+    const W = (o.width || 30) / 2 + 4, B = '#FFE7B4', B2 = '#E6BF7C', s = (r, c, x, y, z, a, b, d, gl) => { const g = new THREE.SphereGeometry(r, 14, 10); g.scale(a, b, d); k.geo(g, c, x, y, z, 0, 0, 0, gl); };
+    s(1, B, 0, 19, -4, W + 3, 10, 15, 0); k.box(W * 2 - 2, 6, 14, B2, 0, 13.6, 8, 0.12, 0, 0); k.box(W * 1.25, 5.5, 13, B, 0, 14.6, 12, 0.1, 0, 0); s(1, B, 0, 20, 10, W * 0.3, 7, 7, 0); { const g = new THREE.ConeGeometry(3.2, 6, 3); g.rotateY(Math.PI); g.scale(1, 1, 0.35); k.geo(g, '#1C1412', 0, 19, 17.2, 0, 0, 0); }
+    for (const sx of [-1, 1]) { s(5.6, '#1C1412', sx * W * 0.56, 21.4, 9.4, 1.1, 1, 0.7, 0); s(2.2, '#6BFF7A', sx * W * 0.56, 21.2, 13.2, 1, 1, 0.5, true);  k.beam(sx * W * 0.2, 25.4, 12, sx * W * 0.98, 28, 8, 1.4, B2, 7);
+      k.beam(sx * (W + 1), 13, -8, sx * (W + 2), -3, -4, 1.7, B, 7); k.beam(sx * (W + 2), -2, -5, sx * (W - 1), -1.4, 20, 1.6, B2, 7); k.collide(sx * (W + 2), -3, 2.6, 13); k.collide(sx * (W + 1), 8, 2.2, 5);
+      let p = null; for (let i = 0; i <= 6; i++) { const t = i / 6, x = sx * (W * 0.7 + Math.sin(t * 2.4) * 9), y = 14 - t * 13 + t * t * 10, z = 14 + t * 20; if (p) k.beam(p[0], p[1], p[2], x, y, z, 1.5 * (1 - t * 0.75), '#FFFBE8', 7); p = [x, y, z]; } }
+    for (let x = -W + 3; x <= W - 3; x += 3) { const nt = Math.abs(x) < W * 0.62, tz = nt ? 17.6 : 14; k.box(2.5, nt ? 4.6 : 3.4, 1.6, '#FFFBE8', x, nt ? 10.4 : 9.8, tz); } for (let i = 0; i < 4; i++) k.beam(0, 27, -10 - i * 5, 0, 31 - i, -13 - i * 5, 0.8, B2, 6);
+  },
+  bone_tusk(k, o) { let p = null; const sd = o.seed | 0, h = 5 + (sd % 4) * 1.6; for (let i = 0; i <= 5; i++) { const t = i / 5, x = Math.sin(t * 1.7) * h * 0.55, y = -0.6 + t * h; if (p) k.beam(p[0], p[1], 0, x, y, 0, 0.75 * (1.15 - t), '#FFE7B4', 6); p = [x, y]; } k.collide(0, 0, 0.9, h); },
+  penguin(k, o) { const g = new THREE.SphereGeometry(0.62, 9, 7); g.scale(1, 1.45, 0.95); k.geo(g, INK, 0, 0.95, 0); const b = new THREE.SphereGeometry(0.5, 8, 6); b.scale(1, 1.4, 0.7); k.geo(b, '#FFFFFF', 0, 0.9, -0.3); k.geo(new THREE.SphereGeometry(0.4, 8, 6), INK, 0, 2, 0); k.geo(new THREE.ConeGeometry(0.14, 0.4, 5), '#FF9A2E', 0, 1.95, -0.5, -Math.PI / 2, 0, 0); for (const s2 of [-1, 1]) { k.box(0.1, 0.9, 0.4, INK, s2 * 0.68, 1, 0, 0, 0, s2 * 0.35); k.box(0.35, 0.12, 0.5, '#FF9A2E', s2 * 0.26, 0.08, -0.2); k.geo(new THREE.SphereGeometry(0.09, 5, 4), '#FFFFFF', s2 * 0.17, 2.1, -0.34); } if ((o.variant | 0) === 1) { k.cyl(0.4, 0.4, 0.08, 9, INK, 0, 2.36, 0); k.cyl(0.28, 0.28, 0.6, 9, INK, 0, 2.7, 0); k.cyl(0.29, 0.29, 0.12, 9, '#C8372D', 0, 2.48, 0); } },
+  podium(k, o) { k.box(3.4, 1.4, 2.6, '#6E4A30', 0, 0.7, 0); k.box(3.8, 0.3, 3, '#8A5A3B', 0, 1.45, 0); k.box(1.6, 0.9, 0.12, '#FFE330', 0, 0.8, -1.35); k.cyl(0.05, 0.05, 1.2, 4, STEEL, 0.9, 2.1, -0.9); k.collide(0, 0, 1.8, 2); },
+  igloo(k, o) { k.geo(new THREE.SphereGeometry(4.2, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), '#EAF6FC', 0, -0.3, 0); k.cyl(1.7, 1.7, 3, 8, '#D6ECF7', 0, 0.3, -4.4, Math.PI / 2, 0, 0); k.cyl(1.15, 1.15, 3.1, 8, INK, 0, 0.3, -4.45, Math.PI / 2, 0, 0); k.gbox(0.9, 0.7, 0.2, '#FFC46B', 0, 0.8, -5.9); k.collide(0, 0, 4.2, 4); },
+  red_gate(k, o) { const W = 7; for (const sx of [-1, 1]) { k.cyl(0.42, 0.5, 9, 8, '#E8412E', sx * W, 4.2, 0); k.cyl(0.6, 0.6, 0.8, 8, INK, sx * W, 0.3, 0); k.collide(sx * W, 0, 0.6, 9); } k.box(W * 2 + 5, 0.9, 1.1, '#E8412E', 0, 8.6, 0); k.box(W * 2 + 6, 0.5, 1.5, INK, 0, 9.3, 0); k.box(W * 2 + 6.4, 0.3, 1.6, SNOWC, 0, 9.65, 0); k.box(W * 2 + 1, 0.6, 0.8, '#E8412E', 0, 6.7, 0); k.box(1.4, 1.6, 0.5, INK, 0, 7.7, 0); for (const sx of [-1, 1]) k.gsph(0.5, '#FFB04A', sx * (W - 1.4), 5.8, 0); },
+  yeti(k, o) { // sat in his chair
+    const F = '#F4F8FC', F2 = '#DCE7F2'; const s = (r, c, x, y, z, a, b, d) => { const g = new THREE.IcosahedronGeometry(r, 1); g.scale(a, b, d); k.geo(g, c, x, y, z); };
+    k.box(11, 5, 9, '#7A3A2E', 0, 1.6, 2); k.box(11.6, 11, 2.6, '#8C4436', 0, 6, 6.6); for (const sx of [-1, 1]) { k.box(2.6, 4, 9, '#8C4436', sx * 6, 4.6, 2); s(2, F, sx * 5.4, 8.4, -0.6, 1, 1, 2); s(1.4, '#8FA6BE', sx * 5.6, 7.6, -4.4, 1.2, 0.9, 1.2); s(2.2, F2, sx * 2.6, 4.4, -4, 1, 1, 2.2); s(1.9, '#8FA6BE', sx * 2.8, 2.6, -8.6, 1.1, 0.7, 1.5); s(0.5, INK, sx * 1.2, 14.6, -2.7, 1, 1, 0.6); k.cyl(0.05, 0.6, 2.4, 6, '#C9B48A', sx * 2.4, 17.6, 0, 0, 0, -sx * 0.4); }
+    s(4.6, F, 0, 8, 1.4, 1.05, 1.15, 0.95); s(3, F, 0, 14.6, 0, 1, 1.05, 0.95); s(1.9, '#8FA6BE', 0, 13.8, -1.6, 1, 0.9, 0.7); k.box(1.9, 0.35, 0.3, INK, 0, 13, -2.9); s(0.8, '#C8372D', 6.2, 9, -5, 0.7, 1.4, 0.7); k.collide(0, 2, 7, 16);
+  },
+  old_tv(k, o) { k.box(7, 5, 3.6, '#6E4A30', 0, 3, 0); k.gbox(5, 3.6, 0.2, '#8FE3FF', -0.6, 3.2, -1.86); k.box(0.9, 3.4, 0.24, INK, 2.7, 3.2, -1.82); k.beam(0, 5.5, 0, -2.6, 9, 0, 0.07, STEEL); k.beam(0, 5.5, 0, 2.6, 9, 0, 0.07, STEEL); k.collide(0, 0, 3.4, 5); },
+  hot_tub(k, o) { k.cyl(4.4, 4.2, 2.2, 14, '#8A5A3B', 0, 0.9, 0); k.cyl(4.7, 4.7, 0.3, 14, '#6E4A30', 0, 2, 0); k.geo(new THREE.CylinderGeometry(4, 4, 0.12, 14), '#6FE8FF', 0, 2.12, 0, 0, 0, 0, true); for (let i = 0; i < 9; i++) { const g = new THREE.IcosahedronGeometry(0.8 + (i % 3) * 0.6, 0); k.geo(g, '#EEF6FC', Math.sin(i * 2.1) * 2.6, 3.6 + i * 0.8, Math.cos(i * 1.7) * 2.2); } for (const [x, c] of [[-1.8, '#EFE3C6'], [1.6, '#FFFFFF']]) { k.geo(new THREE.SphereGeometry(0.85, 9, 7), c, x, 2.9, 0.6); k.box(1.2, 0.3, 0.3, INK, x, 3, -0.2); } k.collide(0, 0, 4.6, 2.4); },
+  saucer(k, o) { // nose down in the snow
+    const m = (g, c, x, y, z, gl) => { g.rotateX(0.42); g.rotateZ(0.16); k.geo(g, c, x, y, z, 0, 0, 0, gl); }; const d = new THREE.SphereGeometry(13, 22, 8); d.scale(1, 0.2, 1); m(d, '#9FB3C8', 0, 5, 0); const r = new THREE.TorusGeometry(12.6, 0.8, 6, 26); r.rotateX(Math.PI / 2); m(r, '#5E6878', 0, 5, 0); const c = new THREE.SphereGeometry(5, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2); c.translate(0, 1.6, 0); m(c, '#7DFFB0', 0, 5, 0, true);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, b = new THREE.SphereGeometry(0.8, 7, 5); b.translate(Math.sin(a) * 10, 1.4, Math.cos(a) * 10); m(b, i % 2 ? '#7DFFB0' : '#FF7ACB', 0, 5, 0, true); } for (const sx of [-1, 1]) { k.geo(new THREE.SphereGeometry(0.75, 8, 7), '#7CCB6A', sx * 12 - 3, 2.5, 14); k.cyl(0.25, 0.4, 1.6, 6, '#7CCB6A', sx * 12 - 3, 1, 14); k.box(0.7, 0.16, 0.1, INK, sx * 12 - 3, 2.5, 13.3); } k.collide(0, 0, 11, 9);
+  },
+  ghost_train(k, o) { for (let i = 0; i < 3; i++) { const z = (i - 1) * 13, y = 2.6 + (i === 2 ? 0.8 : 0), rx = i === 2 ? 0.1 : 0; k.box(4, 4.2, 12, i ? '#5B6E63' : '#43564C', 0, y, z, rx, 0, i === 1 ? 0.06 : 0); k.box(4.6, 0.7, 12.4, SNOWC, 0, y + 2.3, z, rx, 0, 0); for (let j = 0; j < 4; j++) for (const sx of [-1, 1]) k.gbox(0.1, 1.2, 1.6, '#9CFFC4', sx * 2.05, y + 0.5, z - 4 + j * 2.6); for (const sx of [-1, 1]) for (const dz of [-4, 4]) k.cyl(0.8, 0.8, 0.4, 9, INK, sx * 1.8, 0.6, z + dz, 0, 0, Math.PI / 2); k.collide(0, z - 3.4, 2.6, 6); k.collide(0, z + 3.4, 2.6, 6); } k.cyl(0.7, 0.5, 2.4, 8, INK, 0, 6, -17); k.gsph(0.8, '#9CFFC4', 0, 3.4, -19.2); },
+  big_screen(k, o) { for (const x of [-12, 0, 12]) { k.box(0.8, 20, 0.8, '#6E4A30', x, 8, 1.6); k.beam(x, 14, 1.6, x, -1, 9, 0.35, '#6E4A30'); } k.box(32, 15, 1, INK, 0, 12, 0.6); k.gbox(30, 13, 0.2, '#BFE6FF', 0, 12, -0.1); for (let i = 0; i < 9; i++) k.gbox(4 + (i * 7) % 11, 0.6, 0.24, i % 2 ? '#7F9FC0' : '#FFFFFF', (i * 37) % 22 - 11, 6.6 + i * 1.3, -0.14); k.box(34, 1, 1.6, SNOWC, 0, 19.9, 0.6); for (const x of [-12, 0, 12]) k.collide(x, 1, 3, 18); },
+  galleon(k, o) { // tall ship frozen in at an angle
+    const W1 = '#6E4A30', W2 = '#8A5A3B'; for (let i = 0; i < 9; i++) { const t = i / 8, z = -18 + i * 4.5, w = 9.5 * Math.sin(Math.min(1, t * 1.5 + 0.12) * Math.PI / 2) * (t > 0.9 ? 0.9 : 1), h = 8 + Math.pow(Math.abs(t - 0.45) * 2, 2) * 3.6; k.box(w, h, 4.7, i % 2 ? W1 : W2, 0, h / 2 - 2, z, 0, 0, 0.1); k.box(w + 0.6, 0.5, 4.7, '#E3A93B', 0, h - 2.2, z, 0, 0, 0.1); k.box(w * 0.86, 0.5, 4.6, SNOWC, 0, h - 1.7, z, 0, 0, 0.1); }
+    k.beam(0, 8, -20, 0, 13, -32, 0.4, W2, 6); for (const [z, h] of [[-9, 25], [3, 31], [14, 22]]) { k.beam(0, 4, z, -3, h, z, 0.45, W1, 6); for (const y of [0.55, 0.8]) k.beam(-9 * (1.25 - y) - 2, h * y, z, 9 * (1.25 - y) - 2, h * y + 1, z, 0.22, W1, 5); k.box(12, h * 0.24, 0.3, '#EDE3CF', -1.6, h * 0.67, z - 0.5, 0.12, 0, 0.09); k.box(7, h * 0.2, 0.3, '#EDE3CF', -2.4, h * 0.9, z - 0.4, 0.1, 0, 0.09); } k.box(4, 2.4, 0.2, INK, -5, 31.6, 3); k.gbox(4, 1.6, 0.3, '#FFC46B', 0, 6, 20.6); for (const x of [-3, 3]) k.gsph(0.6, '#FFD27A', x, 10.6, 20); for (const z of [-15, -7, 1, 9, 17]) k.collide(0, z, 5.4, 12);
+  },
+  standing_stone(k, o) { const s2 = o.seed | 0; k.ice(3.4, 11 + (s2 % 3), 2.2, s2 % 2 ? '#7D8494' : '#8B8F9A', 0, 4, 0, s2, 0, ((s2 % 5) - 2) * 0.03); if (o.lintel) { k.ice(3.2, 10.6, 2.2, '#858A97', 8, 4, 0, s2 + 9); k.ice(13, 2.2, 2.8, '#767C8C', 4, 10.6, 0, s2 + 4); k.collide(8, 0, 1.8, 11); } k.box(3, 0.5, 2, SNOWC, 0, 9.8 + (s2 % 3), 0); k.collide(0, 0, 1.9, 11); },
+  old_chair(k, o) { k.cyl(0.3, 0.45, 13, 6, '#7A5B47', 0, 5.6, 0); k.box(7, 0.5, 0.5, '#7A5B47', 0, 12, 0); for (const sx of [-1, 1]) { k.beam(sx * 3.2, 12, 0, sx * 3.2, 5.6, 0, 0.08, STEEL); k.box(2.4, 0.2, 1, '#B0452F', sx * 3.2, 5.4, 0, 0, 0, sx * 0.2); k.box(2.4, 1.2, 0.16, '#B0452F', sx * 3.2, 6, 0.5, 0, 0, sx * 0.2); } k.box(7.4, 0.3, 0.9, SNOWC, 0, 12.4, 0); k.collide(0, 0, 0.7, 12); },
+  gold_flag(k, o) { k.cyl(0.04, 0.05, 2, 4, INK, 0, 1, 0); k.box(0.05, 0.6, 1, '#F2C230', 0, 1.7, 0.5); },
+  camp_fire(k, o) { for (let i = 0; i < 5; i++) { const a = i * 1.25; k.beam(Math.sin(a) * 1.4, 0.2, Math.cos(a) * 1.4, 0, 1.5, 0, 0.2, '#6E4A30', 5); } k.geo(new THREE.ConeGeometry(0.9, 2.6, 6), '#FF9A2E', 0, 1.6, 0, 0, 0, 0, true); k.geo(new THREE.ConeGeometry(0.5, 1.7, 5), '#FFE9A8', 0.1, 1.5, -0.1, 0, 0, 0, true); k.collide(0, 0, 1.2, 2); },
+  trilithon(k, o) { const s2 = o.seed | 0; for (const sx of [-1, 1]) { k.ice(3.6, 12, 3, sx > 0 ? '#7D8494' : '#8B8F9A', sx * 9.6, 4.4, 0, s2 + sx); k.collide(sx * 9.6, 0, 1.9, 11); } k.ice(25, 2.8, 3.6, '#767C8C', 0, 11.4, 0, s2 + 5); k.box(21, 0.5, 2.8, SNOWC, 0, 12.9, 0); },
+  serac_big(k, o) { KIT.serac(k, { variant: 1 }); },
+  couch(k, o) { k.box(7, 1.6, 3, '#5E8C5A', 0, 0.9, 0); k.box(7, 3, 1, '#6B9C66', 0, 2, 1.4); for (const sx of [-1, 1]) k.box(1, 2.4, 3, '#6B9C66', sx * 3.4, 1.3, 0); k.box(2, 0.2, 2, '#D9A933', 1.4, 1.8, 0, 0, 0.3, 0); k.collide(0, 0, 3, 3); },
+
+});
 function shadeHex(hex, k) { _kc.set(hex); _kc.multiplyScalar(k); return '#' + _kc.getHexString(); }
 function kitBuild(type, opts) { const k = new Kit(); KIT[type](k, opts || {}); const g = k.done(); g.userData.kitType = type; return g; }
 
@@ -2730,7 +3049,7 @@ function buildCourseRails(merger) {
       if (lift > 0) { W[i][1] += lift; W[i + 1][1] += lift; }
     }
     const k = new Kit(), o = W[0], kind = r.kind, c = r.color;
-    const rad = kind === 'log' ? 0.24 : kind === 'pipe' ? 0.2 : 0.075;
+    const rad = kind === 'coaster' ? 0.2 : kind === 'log' ? 0.24 : kind === 'pipe' ? 0.2 : 0.075;
     for (let i = 0; i < W.length - 1; i++) {
       const a = W[i], b = W[i + 1], ax = a[0] - o[0], ay = a[1] - o[1], az = a[2] - o[2], bx = b[0] - o[0], by = b[1] - o[1], bz = b[2] - o[2];
       if (kind === 'box') {
@@ -2739,16 +3058,22 @@ function buildCourseRails(merger) {
         k.box(0.62, 0.28, L3 + 0.05, c === '#2B1B17' ? '#F2C230' : c, (ax + bx) / 2, (ay + by) / 2 - 0.3, (az + bz) / 2, pitch, hd, 0);
       } else if (kind === 'log') k.beam(ax, ay - rad, az, bx, by - rad, bz, rad, i % 2 ? '#7A4E33' : '#8A5A3B', 7);
       else if (kind === 'fence') { k.beam(ax, ay - 0.05, az, bx, by - 0.05, bz, 0.08, '#F6F0E1', 5); }
+      else if (kind === 'coaster') { // two tubes with ties: a real piece of track
+        const l = hyp(bx - ax, bz - az) || 1, px = (bz - az) / l * 0.75, pz = -(bx - ax) / l * 0.75; k.beam(ax, ay - rad, az, bx, by - rad, bz, rad, '#FFE330', 6);
+        for (const sd of [-1, 1]) k.beam(ax + px * sd, ay - 0.35, az + pz * sd, bx + px * sd, by - 0.35, bz + pz * sd, 0.13, c, 5);
+        for (let t = 0.12; t < 1; t += 0.25) k.beam(lerp(ax, bx, t) - px, lerp(ay, by, t) - 0.38, lerp(az, bz, t) - pz, lerp(ax, bx, t) + px, lerp(ay, by, t) - 0.38, lerp(az, bz, t) + pz, 0.08, '#F6F0E1', 4);
+      }
       else k.beam(ax, ay - rad, az, bx, by - rad, bz, rad, c, 6);
       RAILS.push({ a: [r1(a[0]), +(a[1]).toFixed(2), r1(a[2])], b: [r1(b[0]), +(b[1]).toFixed(2), r1(b[2])], type: 'course_' + kind, name: r.name });
       // posts (and pickets for a fence rail)
-      const len = Math.hypot(bx - ax, bz - az), np = Math.max(1, Math.round(len / (kind === 'fence' ? 1.2 : 3.2)));
+      const len = Math.hypot(bx - ax, bz - az), np = Math.max(1, Math.round(len / (kind === 'fence' ? 1.2 : kind === 'coaster' ? 8 : 3.2)));
       for (let j = 0; j <= np; j++) {
         if (j === 0 && i > 0) continue;
         const t = j / np, px = lerp(ax, bx, t), pz = lerp(az, bz, t), py = lerp(ay, by, t), gy = sampleH(px + o[0], pz + o[2]) - o[1];
         const top = py - (kind === 'box' ? 0.4 : rad * 2), hgt = top - gy + 0.3; if (hgt < 0.05) continue;
         if (kind === 'fence') k.box(0.12, hgt + 0.25, 0.1, '#F6F0E1', px, gy + (hgt + 0.25) / 2 - 0.3, pz);
         else if (kind === 'log') { if (j === 0 || j === np) k.box(0.3, hgt, 0.9, '#6E4A30', px, gy + hgt / 2 - 0.3, pz, 0, Math.atan2(bx - ax, bz - az), 0); }
+        else if (kind === 'coaster') { k.cyl(0.14, 0.18, hgt, 5, '#F6F0E1', px, gy + hgt / 2 - 0.3, pz); }
         else { k.cyl(0.055, 0.055, hgt, 4, kind === 'box' ? STEEL : INK, px, gy + hgt / 2 - 0.3, pz); k.box(0.5, 0.06, 0.5, STEEL, px, gy - 0.25, pz); }
       }
     }
@@ -2968,7 +3293,7 @@ const BACK_PEAKS = [ // [azimuth, radius, height, footprint radius]  (v5 ring, d
   [280, 10800, 2300, 2600], [318, 11200, 2400, 2600], [345, 10000, 2000, 2300],
 ].map(([a, r, h, rad]) => { const [x, z] = pol(a, r); return { x, z, h, rad, a }; });
 function ringH(x, z) {
-  const r = hyp(x, z), a = azOf(x, z);
+  const r = rOf(x, z), a = azOf(x, z);
   let h = PROF(Math.min(r, 4600)) + ss(3400, 3800, r) * (70 * Math.sin((a * 5 + 30) * D2R) * Math.sin((a * 3 + 70) * D2R) + 40 * Math.sin((a * 11 + 10) * D2R));
   h += ss(4400, 6400, r) * 110 * vnoise(x / 800, z / 800, 91);
   for (const p of BACK_PEAKS) {
@@ -2996,7 +3321,7 @@ function buildBackdrop(colorFn) {
   g.computeVertexNormals();
   const nrm = g.attributes.normal, pine = new THREE.Color('#2E5C4C'), rock = new THREE.Color('#6E7C9C');
   for (let v = 0; v < nv; v++) {
-    const x = pos[v * 3], z = pos[v * 3 + 2], h = H2[v], ny = nrm.getY(v), slope = 1 - ny, r = hyp(x, z);
+    const x = pos[v * 3], z = pos[v * 3 + 2], h = H2[v], ny = nrm.getY(v), slope = 1 - ny, r = rOf(x, z);
     const snowLine = 420 + 70 * vnoise(x / 1000, z / 1000, 5);
     const sid = h > snowLine ? 1 : 0;
     colorFn(sid, slope, h, x, z, _col);
@@ -3067,12 +3392,12 @@ function buildGondola(root, merger, GONDOLA) {
   };
   anim(0); cabins.userData.animate = anim; ANIM.push(anim);
 }
-function trainBridgeY(b) { const [ax, az] = pol(b.a - b.len / 2 / TRAIN.r / D2R, TRAIN.r), [bx, bz] = pol(b.a + b.len / 2 / TRAIN.r / D2R, TRAIN.r); return Math.max(sampleH(ax, az), sampleH(bx, bz)); }
+function trainBridgeY(b) { const [ax, az] = pol(b.a - b.len / 2 / (TRAIN.r + UP) / D2R, TRAIN.r), [bx, bz] = pol(b.a + b.len / 2 / (TRAIN.r + UP) / D2R, TRAIN.r); return Math.max(sampleH(ax, az), sampleH(bx, bz)); }
 function buildTrain(root) {
   const tr = buildProp('train', { seed: 3 }), g = new THREE.Group(); g.add(tr); g.name = 'toyTrain'; root.add(g);
   const pts = TRAIN.pts, segL = []; let total = 0; for (let i = 0; i < pts.length - 1; i++) { const l = hyp(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]); segL.push(l); total += l; }
   for (const b of TRAIN.bridges) b.y = trainBridgeY(b);
-  const yAt = (x, z) => { const a = azOf(x, z); for (const b of TRAIN.bridges) if (Math.abs(adiff(a, b.a)) * D2R * TRAIN.r < b.len / 2) return b.y + 1.2; return sampleH(x, z); };
+  const yAt = (x, z) => { const a = azOf(x, z); for (const b of TRAIN.bridges) if (Math.abs(adiff(a, b.a)) * D2R * (TRAIN.r + UP) < b.len / 2) return b.y + 1.2; return sampleH(x, z); };
   const anim = (t) => {
     const p = (t * 9) % (total * 2), fwd = p < total; let s = fwd ? p : total * 2 - p, i = 0;
     while (i < segL.length - 1 && s > segL[i]) { s -= segL[i]; i++; }
@@ -3266,7 +3591,7 @@ function build(scene, ART, onProgress) {
 }
 
 // ------------------------------------------------------------------ round illustrated map (gondola / drop-in screen)
-const MM_CACHE = new Map(); const MM_EXT = 3880;
+const MM_CACHE = new Map(); const MM_EXT = 3880 + UP;
 function mmGeom(w, h) { const R = Math.min(w, h) / 2 * 0.9; return { cx: w / 2, cy: h / 2 + (h > w * 1.3 ? h * 0.02 : 0), R, k: R / MM_EXT }; }
 function toMinimap(x, z, w, h) { const g = mmGeom(w, h); return [g.cx + x * g.k, g.cy + z * g.k]; }
 function hexRGB(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
@@ -3294,6 +3619,7 @@ function mmIcon(g, kind, s) {
     case 'peak': tri('#FFFFFF', [[0, -11], [10, 6], [-10, 6]]); tri('#A9BCD8', [[0, -11], [10, 6], [3, 6]]); g.fillStyle = '#C8372D'; g.fillRect(0, -19 * s, 6 * s, 4 * s); g.beginPath(); g.moveTo(0, -11 * s); g.lineTo(0, -19 * s); g.stroke(); break;
     case 'flag': g.fillStyle = '#FFF8EC'; g.fillRect(-1 * s, -10 * s, 1.6 * s, 13 * s); g.fillStyle = '#C8372D'; g.fillRect(0.6 * s, -10 * s, 8 * s, 5 * s); g.strokeRect(0.6 * s, -10 * s, 8 * s, 5 * s); break;
     case 'lake': g.fillStyle = '#BFE6F2'; g.beginPath(); g.ellipse(0, 0, 4 * s, 2 * s, 0, 0, 7); g.fill(); break;
+    case 'secret': circ('#F2C230', 0, 0, 6); g.fillStyle = '#2B1B17'; g.font = 'bold ' + Math.round(9 * s) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('?', 0, 0.5 * s); break;
     default: circ('#F2C230', 0, 0, 3);
   }
 }
@@ -3320,7 +3646,7 @@ function renderMinimapBase(w, h) {
   const shade = [120, 140, 196], ink = [43, 27, 23], forest = [52, 104, 82];
   for (let py = y0; py < y1; py++) for (let px = x0; px < x1; px++) {
     const dx = px + 0.5 - cx, dy = py + 0.5 - cy, rr = hyp(dx, dy); if (rr > R) continue;
-    const x = dx * inv, z = dy * inv, r = rr * inv;
+    const x = dx * inv, z = dy * inv, r = rr * inv - UP;
     const hh = sampleH(x, z), e = 1.5 * inv, gx = (sampleH(x + e, z) - sampleH(x - e, z)) / (2 * e), gz = (sampleH(x, z + e) - sampleH(x, z - e)) / (2 * e);
     const lit = clamp(0.62 + (gx * 0.55 + gz * 0.45) * 0.9 - hyp(gx, gz) * 0.12, 0, 1);
     const band = lit > 0.7 ? 1 : lit > 0.45 ? 0.8 : 0.6;
@@ -3345,6 +3671,7 @@ function renderMinimapBase(w, h) {
   // trails: ink casing then colour; traverses dashed
   const line = Pth => { g.beginPath(); for (let i = 0; i < Pth.n; i += 2) { const [px, py] = T(Pth.X[i], Pth.Z[i]); i ? g.lineTo(px, py) : g.moveTo(px, py); } const [lx, ly] = T(Pth.X[Pth.n - 1], Pth.Z[Pth.n - 1]); g.lineTo(lx, ly); };
   for (const t of TRAIL_DEFS) {
+    if (t.secret && !FOUND.has(t.id)) continue;
     const Pth = PATHS[t.id], lw = (t.id === 'main' || t.id === 'loop' ? 3.4 : t.cat ? 2.2 : 2.7) * s;
     g.setLineDash([]); g.strokeStyle = '#2B1B17'; g.lineWidth = lw + 2 * s; line(Pth); g.stroke();
     g.strokeStyle = t.color; g.lineWidth = lw; if (t.cat && !t.closed) g.setLineDash([4 * s, 3 * s]); else if (t.difficulty >= 3) g.setLineDash([6 * s, 2.5 * s]); line(Pth); g.stroke(); g.setLineDash([]);
@@ -3365,15 +3692,18 @@ function renderMinimapBase(w, h) {
   for (const p of PROPS) if (p.type === 'radar_dish' && !p.landmark) icon(p.x, p.z, 'radar_dish', 0.7);
   for (const p of PROPS) if (p.type === 'wind_turbine') icon(p.x, p.z, 'wind_turbine', 0.75);
   for (const f of SETPIECES) if (f.t === 'mega') icon(f.x, f.z, 'mega', 0.85);
-  { const f = SETPIECES.find(q => q.t === 'pipe'); icon(f.x + Math.sin(f.hd) * f.len / 2, f.z + Math.cos(f.hd) * f.len / 2, 'pipe', 0.8); }
+  for (const f of SETPIECES) if (f.t === 'pipe') { icon(f.x + Math.sin(f.hd) * f.len / 2, f.z + Math.cos(f.hd) * f.len / 2, 'pipe', 0.8); }
+  for (const t of SECRET_DEFS) if (FOUND.has(t.id)) { const q = pathAt(PATHS[t.id], PATHS[t.id].len / 2); icon(q.x, q.z, 'secret', 1); }
   icon(0, 0, 'peak', 1.1); icon(...pol(2, 3200), 'flag', 1);
   // district labels
   g.textAlign = 'center'; g.textBaseline = 'middle';
   const fs = Math.max(8, Math.round(8.6 * s));
   g.font = `${fs}px 'Lilita One', 'Nunito', system-ui, sans-serif`;
-  const LBL = { summit: [180, 420], cloudnine: [352, 1000], park: [-12, 1840], village: [62, 1120], glacier: [92, 560], canyon: [102, 2300], quarry: [124, 2900], array: [150, 1240], cliffs: [178, 2360], forest: [222, 1560], turbines: [256, 1000], suburb: [282, 2840], bowl: [326, 1400], lake: [328, 2860], base: [-10, 3520] };
-  for (const d of DISTRICTS) {
-    const [lx, lz] = pol(...(LBL[d.id] || [d.az, (d.r0 + d.r1) / 2])), [px, py] = T(lx, lz), tw = g.measureText(d.name).width + 9 * s;
+  const LBL = { crown: [172, -20], mach: [163, 1560], bonk: [76, 2080], frostland: [300, 1500], boneyard: [204, 1480], aurora: [337, 1980], summit: [20, -480], cloudnine: [352, 1000], park: [-12, 1840], village: [62, 1120], glacier: [92, 560], canyon: [102, 2300], quarry: [124, 2900], array: [150, 1240], cliffs: [178, 2360], forest: [222, 1560], turbines: [256, 1000], suburb: [282, 2840], bowl: [326, 1400], lake: [328, 2860], base: [-10, 3520] };
+  const LB = DISTRICTS.map(d => { const [lx, lz] = pol(...(LBL[d.id] || [d.az, (d.r0 + d.r1) / 2])), [px, py] = T(lx, lz); return { d, px, py, tw: g.measureText(d.name).width + 9 * s }; });
+  // nudge overlapping names apart
+  for (let it = 0; it < 80; it++) { let hit = false; for (let i = 0; i < LB.length; i++) for (let j = i + 1; j < LB.length; j++) { const A = LB[i], B = LB[j], ox = (A.tw + B.tw) / 2 + 3 * s - Math.abs(A.px - B.px), oy = fs + 9 * s - Math.abs(A.py - B.py); if (ox <= 0 || oy <= 0) continue; hit = true; if (oy < ox * 1.4) { const m = oy * 0.3 * (A.py < B.py ? -1 : 1); A.py += m; B.py -= m; } else { const m = ox * 0.3 * (A.px < B.px ? -1 : 1); A.px += m; B.px -= m; } } if (!hit) break; }
+  for (const { d, px, py, tw } of LB) {
     g.save(); g.translate(px, py); g.rotate((hash2(d.x | 0, d.z | 0, 5) - 0.5) * 0.14);
     g.fillStyle = '#FFF8EC'; g.strokeStyle = '#2B1B17'; g.lineWidth = 1.5;
     const rh = fs + 5 * s; g.beginPath(); if (g.roundRect) g.roundRect(-tw / 2, -rh / 2, tw, rh, 3 * s); else g.rect(-tw / 2, -rh / 2, tw, rh); g.fill(); g.stroke();
@@ -3403,10 +3733,13 @@ const MAP = {
   build,
   bounds: { minX: MINX, maxX: MAXX, minZ: MINZ, maxZ: MAXZ },
   name: 'Thunderhead Peak', version: 8,
-  center: { x: 0, z: 0 }, baseRadius: BASE_R, summit: { x: 0, z: 0, y: 2000 }, playRadius: 3720,
+  center: { x: 0, z: 0 }, baseRadius: BASE_R, summit: { x: 0, z: 0, y: 2446 }, playRadius: 3720 + UP,
   height, normal, surface,
   districts: DISTRICTS, districtAt,
   get spawns() { if (!READY) gen(); return SPAWNS; },
+  get secrets() { if (!READY) gen(); return SECRETS; },
+  setFound(ids) { FOUND.clear(); for (const i of ids || []) FOUND.add(i); MM_CACHE.clear(); },
+  get secretTrails() { if (!READY) gen(); return SECRET_DEFS.map(d => trailOut(TRAIL_DEFS.find(t => t.id === d.id))); },
   get trails() { if (!READY) gen(); return TRAILS_OUT; },
   get events() { if (!READY) gen(); return EVENTS; },
   get rings() { if (!READY) gen(); return RINGS; },

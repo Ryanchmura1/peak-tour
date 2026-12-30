@@ -41,6 +41,7 @@ try {
 } catch (e) { }
 if (!save.medals || typeof save.medals !== 'object') save.medals = {};
 if (!save.best || typeof save.best !== 'object') save.best = {};
+if (!Array.isArray(save.secrets)) save.secrets = [];
 const RIDES = ['board', 'ski', 'sled'];
 if (save.ride === 'bike') save.ride = 'ski';
 if (!RIDES.includes(save.ride)) save.ride = 'board';
@@ -1789,7 +1790,32 @@ function updateAssist() {
   const b = W.bounds; // rectangular safety net
   P.pos.x = clamp(P.pos.x, b.minX + 3, b.maxX - 3); P.pos.z = clamp(P.pos.z, b.minZ + 3, b.maxZ - 3);
 }
+// ---- hidden places (v15): ride through the middle of one to log it. 4 = confetti when carving, 8 = double-length boost pads, all = big heads
+const Secrets = {
+  list: [], vis: null,
+  build() {
+    this.list = (MAPX.secrets || []).map(s => Object.assign({}, s)); const ids = this.list.map(s => s.id);
+    save.secrets = save.secrets.filter(id => ids.includes(id)); if (MAPX.setFound) MAPX.setFound(save.secrets);
+    const g = new THREE.TorusGeometry(3, 0.42, 6, 22), m = new THREE.MeshBasicMaterial({ color: '#FFC21A' }), o = new THREE.Mesh(g, m), q = new THREE.Mesh(new THREE.OctahedronGeometry(1.25), new THREE.MeshBasicMaterial({ color: '#FFF1A8' })); o.add(q); q.scale.y = 1.5; o.visible = false; o.name = 'secret_ring'; scene.add(o); this.vis = { o };
+  },
+  has(id) { return save.secrets.includes(id); },
+  get n() { return save.secrets.length; },
+  tier() { const n = this.n, N = this.list.length || 12; return n >= N ? 3 : n >= 8 ? 2 : n >= 4 ? 1 : 0; },
+  update() {
+    let near = null, nd = 1e9;
+    for (const s of this.list) { if (this.has(s.id)) continue; const d = Math.hypot(P.pos.x - s.x, P.pos.z - s.z); if (d < nd) { nd = d; near = s; } }
+    if (this.vis) { const v = nd < 420 && G.state === 'ride'; this.vis.o.visible = v; if (v) { this.vis.o.position.set(near.x, near.y + 4.2 + Math.sin(G.time * 2) * 0.4, near.z); this.vis.o.rotation.y = G.time * 1.4; } }
+    if (near && nd < near.r && P.pos.y - near.y < 14 && P.state === 'ride' && G.state === 'ride') this.find(near);
+  },
+  find(s) {
+    const t0 = this.tier(); save.secrets.push(s.id); if (this.tier() >= 3) SET.bigHead = true; persist(); if (MAPX.setFound) MAPX.setFound(save.secrets);
+    P.boost = 1; P.score += 5000; UI.banner(s.name.toUpperCase(), 'SECRET ' + this.n + ' OF ' + this.list.length + ' · +5000'); Sound.sfx.huge(); UI.flash(); FX.puffBurst(P.pos, 'confetti', 26);
+    const t = this.tier(); setTimeout(() => { if (G.state === 'ride') UI.trick('', t > t0 ? this.PRIZE[t] : s.note, 0, 0); }, 2600);
+  },
+  PRIZE: ['', 'UNLOCKED: CONFETTI CARVES', 'UNLOCKED: DOUBLE BOOST PADS', 'UNLOCKED: BIG HEAD MODE'],
+};
 function updatePickups(dt) {
+  Secrets.update();
   const p = P.pos, t = G.sim;
   for (const r of W.rings) {
     if (t - r.t < 12) continue;
@@ -1800,7 +1826,7 @@ function updatePickups(dt) {
   for (const b of W.boostPads) {
     if (t - b.t < 1.5) continue;
     const dx = p.x - b.x, dz = p.z - b.z; if (dx * dx + dz * dz < 3.6 * 3.6 && p.y - W.height(p.x, p.z) < 2.5) {
-      b.t = t; P.boostT = Math.max(P.boostT, 1.6); Sound.sfx.pad(); Sound.sfx.boost(); Music.hit('boost'); UI.trick('', 'BOOST PAD!', 0, 0); FX.shake(0.15);
+      b.t = t; P.boostT = Math.max(P.boostT, Secrets.tier() >= 2 && !Events.cur ? 3.2 : 1.6); Sound.sfx.pad(); Sound.sfx.boost(); Music.hit('boost'); UI.trick('', 'BOOST PAD!', 0, 0); FX.shake(0.15);
     }
   }
 }
@@ -1819,6 +1845,7 @@ const FX = (() => {
       if (typeof ART.spray === 'function') { // v5 art: continuous board spray
         const amt = clamp((sp - 6) / 30, 0, 1) * (0.2 + P.carve * 1.1) + (P.boostT > 0 ? 0.3 : 0) + (ctl.hold ? 0.08 : 0);
         if (amt > 0.03) { try { ART.spray(P.pos, P.vel, Math.min(1, amt), SPRAY[P.surface]); } catch (e) { } }
+        if (P.carve > 0.45 && sp > 14 && Secrets.tier() >= 1 && rnd() < dt * 9) { tmp.copy(P.pos); tmp.y += 0.2; tv.set((rnd() - 0.5) * 6 + P.vel.x * 0.6, 3 + rnd() * 3, (rnd() - 0.5) * 6 + P.vel.z * 0.6); puff(tmp, 'confetti', tv); }
         if (!(P.boostT > 0)) return;
       } const rate = Math.min(9, (sp > 8 ? sp * 0.16 : 0) * (0.15 + P.carve * 1.5)) + (P.boostT > 0 ? 4 : 0);
       sprayAcc += rate * dt;
@@ -1912,6 +1939,7 @@ function updatePlayerVisual(dt) {
   pose.poleL = P.poleL; pose.poleR = P.poleR;
   pose.wipe = P.state === 'wipe' ? 1 : 0; pose.t = G.sim;
   try { playerRider.setPose(pose); } catch (e) { }
+  if (playerRider.head) playerRider.head.scale.setScalar(SET.bigHead && Secrets.tier() >= 3 ? 2 : 1);
   if (typeof ART.track === 'function') { const gr = P.grounded && !P.grind && !P.wall && P.state === 'ride' && (P.surface < 3 || P.surface === 6); try { ART.track(P.pos, P.vel, gr && sp > 2, RP.kind === 'ski' ? 0.42 : RP.kind === 'sled' ? 0.55 : 0.2 + 0.22 * Math.abs(P.steerF), RP.kind !== 'board', 0.55 + 0.45 * P.carve); } catch (e) { } }
   // v5 art: ribbon trails off the board tips for tricks and boost
   if (typeof ART.trail === 'function') {
@@ -2250,7 +2278,7 @@ function labelSprite(text, color) {
 const Tour = {
   list() { return W.events; },
   index(ev) { return W.events.indexOf(ev); },
-  locked(ev) { const i = W.events.indexOf(ev); if (i <= 0) return false; const prev = W.events[i - 1]; return !(save.medals[prev.id] > 0) && !(save.medals[ev.id] > 0); },
+  locked(ev) { let i = W.events.indexOf(ev); if (i <= 0 || ev.open) return false; let prev; do prev = W.events[--i]; while (i > 0 && prev.open); return !(save.medals[prev.id] > 0) && !(save.medals[ev.id] > 0); },
   medals() { let n = 0; for (const e of W.events) if (save.medals[e.id] > 0) n++; return n; },
   golds() { let n = 0; for (const e of W.events) if (save.medals[e.id] === 3) n++; return n; },
   rank() { const g = this.golds(), m = this.medals(); const t = m + g; return t >= W.events.length * 2 ? 'Tour Legend' : t >= W.events.length ? 'Pro Rider' : t >= 3 ? 'Local Hero' : t >= 1 ? 'Rookie' : 'Fresh Tracks'; },
@@ -3463,7 +3491,7 @@ const UI = (() => {
     mapFromRide = fromRide; G.state = 'map'; hideHud();
     let sel = 0;
     if (fromRide) { let bd = 1e18; W.spawns.forEach((sp, i) => { const d = (sp.x - P.pos.x) ** 2 + (sp.z - P.pos.z) ** 2; if (d < bd) { bd = d; sel = i; } }); }
-    const s = show('map', `${topBar('GONDOLA', 'drop in', { color: K.green, sub: 'tap a red pin to pick your spot' })}
+    const s = show('map', `${topBar('GONDOLA', 'drop in', { color: K.green, sub: 'secrets found: ' + Secrets.n + ' of ' + Secrets.list.length })}
       <div class="cp-spacer"></div><div class="cp-mapwrap"><canvas></canvas></div><div class="cp-spacer"></div>
       <div class="cp-panel tilt" style="padding:12px 12px 10px"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1;min-width:0"><div class="M sn" style="font-size:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div class="cp-sub sd" style="font-size:12px"></div></div>
       <button class="cp-btn green b-drop">DROP IN</button></div></div>`);
@@ -3517,7 +3545,7 @@ const UI = (() => {
     const s = show('settings', `${G.state === 'paused' ? '<div class="cp-shade"></div>' : ''}<div class="cp-spacer" style="flex:.35"></div>
       <div class="cp-panel" style="padding-top:12px"><div style="display:flex;align-items:center;gap:10px;margin-bottom:4px"><button class="cp-btn cream round b-back">${ICON.back}</button><div class="cp-h" style="margin:0">SETTINGS</div></div>
       <div class="cp-setscroll">
-        <div class="cp-set"><div class="lab"><b>RIDE SCREEN</b><span>off = just the mountain and a faint gear · BOOST still works, bottom right</span></div><div class="cp-tog t-hud"><i></i></div></div>
+        <div class="cp-set"><div class="lab"><b>RIDE SCREEN</b><span>off = just the mountain and a faint gear · BOOST still works, bottom right</span></div><div class="cp-tog t-hud"><i></i></div></div>${Secrets.tier() >= 3 ? '<div class="cp-set"><div class="lab"><b>BIG HEADS</b><span>you found every secret</span></div><div class="cp-tog t-big"><i></i></div></div>' : ''}
         <div class="cp-set rd-head"><div class="lab"><b>RADIO</b><span>pick a station · songs play right through</span></div><button class="cp-btn cream small b-skip" style="flex:0 0 auto;font-size:14px;padding:6px 10px">SKIP ⏭</button></div>
         <div class="rd-grid"></div>
         <div class="cp-set"><div class="lab"><b>TILT STEERING</b><span>tip the phone to carve · touch = tuck, jump &amp; spins</span></div><div class="cp-tog t-tilt"><i></i></div></div>
@@ -3531,6 +3559,7 @@ const UI = (() => {
         ${G.state === 'paused' ? '<div class="cp-set"><button class="cp-btn cream small b-pm" style="width:100%">PAUSE MENU</button></div>' : ''}
       </div></div><div class="cp-spacer"></div>`);
     const tTilt = $('.t-tilt', s), tNight = $('.t-night', s), tHud = $('.t-hud', s), rs = $('.r-sens', s), rm = $('.r-music', s), rf = $('.r-sfx', s);
+    const tBig = $('.t-big', s); if (tBig) { tBig.classList.toggle('on', !!SET.bigHead); tBig.addEventListener('click', () => { Sound.sfx.click(); SET.bigHead = !SET.bigHead; tBig.classList.toggle('on', SET.bigHead); persist(); }); }
     // radio stations (music.js v9). Feature-detected: no stations = a calm note
     const grid = $('.rd-grid', s);
     const drawRadio = () => {
@@ -3730,6 +3759,7 @@ const Turntable = {
     pose.crouch = 0.22 + 0.08 * Math.sin(this.t * 2.1) + f * 0.4; pose.lean = 0.25 * Math.sin(this.t * 0.9); pose.grab = f; pose.grabStyle = (Math.floor(this.t / 5.5) % 4);
     pose.flail = 0; pose.tuck = 0; pose.pedal = 0; pose.wipe = 0; pose.t = this.t; pose.poleL = pose.poleR = RP.kind === 'ski' ? 0.15 * (1 + Math.sin(this.t * 1.7)) : 0;
     try { playerRider.setPose(pose); } catch (e) { }
+    if (playerRider.head) playerRider.head.scale.setScalar(SET.bigHead && Secrets.tier() >= 3 ? 2 : 1);
   },
 };
 // little sticker headshots for the roster: each rider's head rendered once into a small canvas (one per frame, never blocking)
@@ -3916,6 +3946,7 @@ function boot() {
       fontsReady.then(() => {
         try { Markers.build(); } catch (e) { console.warn('markers', e); }
         try { PickupVis.build(); } catch (e) { console.warn('pickups', e); }
+        try { Secrets.build(); } catch (e) { console.warn('secrets', e); }
         UI.setupMini();
         const l = document.getElementById('load'); if (l) { l.style.transition = 'opacity .5s'; l.style.opacity = '0'; setTimeout(() => l.remove(), 520); }
         UI.titleScreen();
@@ -3945,7 +3976,7 @@ window.__game = {
   setRide(kind, ci) { if (kind) G.ride = kind; if (ci != null) G.charIdx = ci; Game.prepareRide(); },
   screen(name) { const f = { title: UI.titleScreen, rider: UI.riderScreen, ride: UI.rideScreen, modes: UI.modesScreen, tour: UI.tourScreen, map: () => UI.openMap(false), pause: UI.togglePause, settings: () => UI.settingsScreen(() => UI.modesScreen()), help: () => UI.helpScreen(() => UI.modesScreen()) }[name]; if (f) f(); },
   // v5: settings + simulated tilt for tests
-  settings: SET, Settings, Tilt, IN, DUO, Slop,
+  Secrets, save, settings: SET, Settings, Tilt, IN, DUO, Slop,
   _dbg: { buildRails, buildWalls, buildTunnels, tunnelAt, launch, get railCand() { return railCand; } },
   setTilt(gammaDeg) { // number: turn tilt on (if needed) and feed that gamma; null: stop simulating
     if (gammaDeg == null) { Tilt.setSim(null); return null; }
